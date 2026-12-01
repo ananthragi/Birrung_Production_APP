@@ -42,12 +42,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.HashMap;
-import java.util.Locale;
 import java.util.Map;
+import java.util.TimeZone;
 
 
 public class ApiDataSync {
@@ -115,11 +113,13 @@ public class ApiDataSync {
             hashMap.put("currentVersion",
                     au.com.birrung.tv.signage.update.AppUpdateManager
                             .installedVersionName(context));
-            // The screen's own clock at the moment Submit was pressed, e.g. "09:43 PM".
-            // Locale.US so the AM/PM marker is always what the backend expects -- some
-            // locales render it differently, or use a 24-hour marker entirely.
-            hashMap.put("time_zone",
-                    new SimpleDateFormat("hh:mm a", Locale.US).format(new Date()));
+            // The screen's own time zone as an IANA identifier, e.g. "Australia/Sydney".
+            // Sessions are scheduled against the screen's local clock, so the backend needs
+            // to know which zone that clock is in; a clock reading alone cannot tell this
+            // screen apart from one in another state showing the same digits. The
+            // identifier also carries daylight saving with it, which a fixed offset like
+            // "+11:00" would not -- the same screen is "+10:00" in winter, untouched.
+            hashMap.put("time_zone", TimeZone.getDefault().getID());
          //   Log.e("Logindetails", regdetails + "," + email + "," + pass);
             NetworkServiceCall serviceCall = new NetworkServiceCall(context, false);
             serviceCall.setOnServiceCallCompleteListener(new LogviceCallCompleteListener(email));
