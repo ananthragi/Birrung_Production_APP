@@ -40,7 +40,7 @@ android {
         //   DD = date                                        -> 12
         //   B  = build number for that date (increments)     -> 1
         //   S  = stage (5 = staging, 9 = production)          -> 5
-        versionCode 126112115
+        versionCode 126120115
         versionName "2.0.3"
         multiDexEnabled true
 
