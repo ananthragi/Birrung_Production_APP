@@ -232,12 +232,20 @@ public class ContentSchedule {
     /**
      * Turns a playlist slot into one media item per entry in its cached manifest.
      *
-     * <p>Item ids are built from the PLAYLIST URL, never from the slot's position. The backend
-     * routinely points several sessions at the same playlist -- the sample schedule uses one
-     * playlist for its 9am, 12pm and 4pm sessions -- and deriving ids from the slot index would
-     * give the same file three different local names, so it would be downloaded three times and
-     * occupy three times the storage budget. Keying on the playlist means every session that
-     * references it shares one copy on disk.
+     * <p>Item ids are built from the PLAYLIST URL and the ITEM URL -- never from either one's
+     * position. Two separate things depend on this.
+     *
+     * <p>The backend routinely points several sessions at the same playlist; the sample schedule
+     * uses one playlist for its 9am, 12pm and 4pm sessions. Deriving ids from the slot index
+     * would give the same file three different local names, so it would be downloaded three
+     * times and occupy three times the storage budget.
+     *
+     * <p>Within a playlist, an id taken from the item's position would change for every item
+     * after one that was inserted or removed. Adding a single item near the front of a long
+     * playlist would then rename -- and so re-download -- everything following it, on every
+     * screen, for content already sitting on disk. Keying on the item URL means an edit costs
+     * exactly the items that actually changed. Playback order still follows the manifest, which
+     * is carried separately in "order".
      */
     private static List<MediaFile> expandPlaylist(
             JSONObject slot,
@@ -261,7 +269,7 @@ public class ContentSchedule {
 
             JSONObject f = new JSONObject();
             try {
-                f.put("id", base + "_i" + order);
+                f.put("id", base + "_" + Integer.toHexString(it.url.hashCode()));
                 f.put("type", it.kind);
                 f.put("url", it.url);
                 f.put("order", order);
