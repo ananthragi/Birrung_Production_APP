@@ -89,7 +89,7 @@ public class ContentSyncManager {
             if (active != null) {
                 for (MediaFile f : active.files) {
                     if (f.url == null || f.url.isEmpty()) continue;
-                    if (f.isWeb() || f.isPpt()) continue;          // never downloaded
+                    if (f.isWeb() || f.isPpt() || f.isPlaylist()) continue;   // never downloaded
                     if (storage.isDownloaded(f)) {
                         // Size check only. A full MediaValidator pass here would repeat the
                         // expensive metadata scan the download loop already runs for files with
@@ -148,6 +148,15 @@ public class ContentSyncManager {
             for (MediaFile f : ordered.values()) {
                 if (cancelled) break;
                 if (f.url == null || f.url.isEmpty()) continue;
+
+                // A playlist URL stands for a set of items, not a file of its own. One only
+                // reaches here when its manifest was not cached at parse time, so there is
+                // nothing to fetch yet -- the resolver pulls it in before the next sync.
+                // Handing it to the downloader would save the HTML player page as a .jpg.
+                if (f.isPlaylist()) {
+                    main.post(() -> cb.onFileReady(f));
+                    continue;
+                }
 
                 // YouTube links are streamed by the YouTube player — they are never downloaded or
                 // stored locally. Skip them entirely so the downloader doesn't try to fetch the

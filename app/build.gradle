@@ -40,14 +40,14 @@ android {
         //   DD = date                                        -> 12
         //   B  = build number for that date (increments)     -> 1
         //   S  = stage (5 = staging, 9 = production)          -> 5
-        versionCode 126120115
+        versionCode 126120215
         versionName "2.0.3"
         multiDexEnabled true
 
         // One-line release note for THIS build. It is written into the APK's manifest, so the
         // version already on a screen can read it out of the downloaded file and show it
         // before installing. Set it on every release; an empty value just skips the note.
-        manifestPlaceholders = [whatsNew: "Screen stays awake during playback"]
+        manifestPlaceholders = [whatsNew: "Playlists and special date-based sessions"]
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
