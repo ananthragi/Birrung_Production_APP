@@ -35,18 +35,37 @@ public class ContentSchedule {
      * Order: active timed session → active full-day slot → explicit default → first → null.
      */
     public Playlist getActivePlaylist() {
-        int now = Playlist.nowSeconds();
+        return getActivePlaylistAt(Playlist.nowSeconds(), Playlist.today());
+    }
+
+    /**
+     * The same selection against a stated moment rather than the device clock.
+     *
+     * @param now   seconds since midnight
+     * @param today "yyyy-MM-dd"
+     */
+    public Playlist getActivePlaylistAt(int now, String today) {
+        Playlist activeSpecial = null;   // a special (dated) session active right now
         Playlist activeSpecific = null;  // a timed session active right now
         Playlist activeFullDay = null;   // a full-day / "forever" slot active right now
         Playlist def = null;             // an explicit default, if the backend marks one
 
         for (Playlist p : playlists) {
             if (p.isDefault) { if (def == null) def = p; continue; }
+            // A special session only exists on its own dates; on every other day it is invisible
+            // and the regular schedule runs untouched.
+            if (!p.appliesOn(today)) continue;
             if (!p.isActiveAt(now)) continue;
-            if (p.isFullDay()) { if (activeFullDay == null) activeFullDay = p; }
+            if (p.isSpecial()) { if (activeSpecial == null) activeSpecial = p; }
+            else if (p.isFullDay()) { if (activeFullDay == null) activeFullDay = p; }
             else if (activeSpecific == null) activeSpecific = p;
         }
 
+        // A special session outranks everything, including a timed one: a screen told to show a
+        // Christmas message on 25 December must show it instead of that day's usual sessions.
+        // Outside the special session's own hours nothing is held back, so once the window ends
+        // the regular sessions resume by themselves with no switch-back step.
+        if (activeSpecial != null) return activeSpecial;
         if (activeSpecific != null) return activeSpecific;
         if (activeFullDay != null) return activeFullDay;
         if (def != null) return def;
@@ -74,6 +93,22 @@ public class ContentSchedule {
     }
 
     public static ContentSchedule parse(String json, String fallbackCompany, String fallbackMqtt) {
+        return parse(json, fallbackCompany, fallbackMqtt, null);
+    }
+
+    /**
+     * Parses a schedule, expanding any backend playlist ("/play/...") into its individual items
+     * using manifests already held in {@code store}.
+     *
+     * <p>Expansion reads only the local cache and never the network, so this stays synchronous
+     * and works with no connection -- a screen that reboots offline rebuilds exactly the playlist
+     * it was playing before. Fetching manifests is {@link
+     * au.com.birrung.tv.signage.playlist.PlaylistResolver}'s job and happens before a sync.
+     *
+     * @param store source of cached playlist manifests; null expands no playlists
+     */
+    public static ContentSchedule parse(String json, String fallbackCompany, String fallbackMqtt,
+                                        au.com.birrung.tv.signage.playlist.PlaylistManifest.Source store) {
         List<Playlist> playlists = new ArrayList<>();
         String company = fallbackCompany;
         String tz = "";
@@ -97,11 +132,17 @@ public class ContentSchedule {
                     }
                 } else {
                     JSONArray data = root.optJSONArray("data");
-                    if (data != null) playlists.addAll(adaptLegacySlots(data));
+                    if (data != null) playlists.addAll(adaptLegacySlots(data, store, "slot"));
                 }
+
+                // Special one-off sessions pinned to calendar dates. They are ordinary playlists
+                // carrying a date range, so everything downstream -- downloading, validating,
+                // offline fallback -- treats them like any other session with no special casing.
+                JSONArray special = root.optJSONArray("futured_sessions");
+                if (special != null) playlists.addAll(adaptLegacySlots(special, store, "special"));
             } else if (trimmed.startsWith("[")) {
                 // Legacy contract: [ { type, url, startTime, endTime }, ... ]
-                playlists.addAll(adaptLegacySlots(new JSONArray(trimmed)));
+                playlists.addAll(adaptLegacySlots(new JSONArray(trimmed), store, "slot"));
             }
         } catch (Exception e) {
             e.printStackTrace();
@@ -110,33 +151,62 @@ public class ContentSchedule {
         return new ContentSchedule(company, tz, mqtt, playlists);
     }
 
-    /** Turn each legacy time slot into a single-file playlist so it still plays locally. */
-    private static List<Playlist> adaptLegacySlots(JSONArray data) {
+    /** Turn each legacy time slot into a playlist so it still plays locally. */
+    private static List<Playlist> adaptLegacySlots(
+            JSONArray data,
+            au.com.birrung.tv.signage.playlist.PlaylistManifest.Source store,
+            String idPrefix) {
         List<Playlist> out = new ArrayList<>();
         for (int i = 0; i < data.length(); i++) {
             JSONObject s = data.optJSONObject(i);
             if (s == null) continue;
+
+            String slotId = idPrefix + i;
+            String fromDate = s.optString("fromDate", "");
+            String toDate = s.optString("toDate", "");
+
+            // A backend playlist: one URL standing for an ordered set of items. Expanded here
+            // into ordinary media items so everything downstream -- downloading, validating,
+            // storage accounting, offline fallback, playback -- needs no knowledge of playlists.
+            if (au.com.birrung.tv.signage.playlist.PlaylistManifest.isPlaylistUrl(
+                    s.optString("url", ""))) {
+                List<MediaFile> items = expandPlaylist(s, store);
+                // No manifest cached yet. Drop the session rather than inventing a file: the
+                // resolver fetches the manifest before the next sync and the session reappears
+                // fully formed. Keeping a placeholder here would hand the downloader an HTML
+                // page to save as a .jpg.
+                if (items.isEmpty()) continue;
+                out.add(new Playlist(
+                        slotId, slotId, "", false,
+                        s.optString("startTime", "00:00"),
+                        s.optString("endTime", "24:00"),
+                        items, fromDate, toDate));
+                continue;
+            }
 
             // A PowerPoint slot carries no renderable file of its own: the backend has already
             // converted the deck into one PNG per slide under "pptData". Expand those into
             // ordinary image items so the existing download, caching, offline and playback
             // path handles them with no special casing further down.
             if (isPptSlot(s)) {
-                List<MediaFile> slides = expandPptSlides(s, i);
+                // Ordinary slots keep the historic "ppt<i>_s<n>" ids so slides already on disk
+                // stay addressable after this upgrade and are not fetched a second time.
+                String pptBase = "slot".equals(idPrefix) ? ("ppt" + i) : ("ppt" + idPrefix + i);
+                List<MediaFile> slides = expandPptSlides(s, pptBase);
                 // No slides means nothing we can show. Skip the slot rather than trying to
                 // download the .ppt itself, which the player cannot render.
                 if (slides.isEmpty()) continue;
                 out.add(new Playlist(
-                        "slot" + i, "slot" + i, "", false,
+                        slotId, slotId, "", false,
                         s.optString("startTime", "00:00"),
                         s.optString("endTime", "24:00"),
-                        slides));
+                        slides, fromDate, toDate));
                 continue;
             }
 
             JSONObject f = new JSONObject();
             try {
-                f.put("id", "slot" + i);
+                f.put("id", slotId);
                 f.put("type", s.optString("type", ""));
                 f.put("url", s.optString("url", ""));
                 f.put("order", 1);
@@ -151,12 +221,118 @@ public class ContentSchedule {
             files.add(MediaFile.fromJson(f));
 
             out.add(new Playlist(
-                    "slot" + i, "slot" + i, "", false,
+                    slotId, slotId, "", false,
                     s.optString("startTime", "00:00"),
                     s.optString("endTime", "24:00"),
-                    files));
+                    files, fromDate, toDate));
         }
         return out;
+    }
+
+    /**
+     * Turns a playlist slot into one media item per entry in its cached manifest.
+     *
+     * <p>Item ids are built from the PLAYLIST URL, never from the slot's position. The backend
+     * routinely points several sessions at the same playlist -- the sample schedule uses one
+     * playlist for its 9am, 12pm and 4pm sessions -- and deriving ids from the slot index would
+     * give the same file three different local names, so it would be downloaded three times and
+     * occupy three times the storage budget. Keying on the playlist means every session that
+     * references it shares one copy on disk.
+     */
+    private static List<MediaFile> expandPlaylist(
+            JSONObject slot,
+            au.com.birrung.tv.signage.playlist.PlaylistManifest.Source store) {
+        List<MediaFile> items = new ArrayList<>();
+        if (store == null) return items;
+
+        String playUrl = slot.optString("url", "");
+        au.com.birrung.tv.signage.playlist.PlaylistManifest manifest = store.get(playUrl);
+        if (manifest == null || manifest.isEmpty()) return items;
+
+        String base = "pl" + Integer.toHexString(playUrl.hashCode());
+        int order = 0;
+        for (au.com.birrung.tv.signage.playlist.PlaylistManifest.Item it : manifest.items) {
+            if (it.url == null || it.url.isEmpty()) continue;
+            order++;
+
+            // Per-item duration, falling back to the playlist's own default and then to
+            // MediaFile's. Only images honour it; a video always plays to its natural end.
+            int dur = it.durationSec > 0 ? it.durationSec : manifest.defaultSlideSec;
+
+            JSONObject f = new JSONObject();
+            try {
+                f.put("id", base + "_i" + order);
+                f.put("type", it.kind);
+                f.put("url", it.url);
+                f.put("order", order);
+                // The manifest states no byte size, so downloads are verified by decoding the
+                // file rather than by comparing lengths (MediaValidator already handles this).
+                f.put("fileSize", 0);
+                f.put("imageDuration", dur);
+                // No "version": localFileName() already fingerprints the item URL, and this
+                // backend gives each uploaded item a unique timestamped filename, so replacing
+                // an item changes its URL and therefore its local name on its own.
+            } catch (Exception ignored) { }
+            items.add(MediaFile.fromJson(f));
+        }
+        return items;
+    }
+
+    /**
+     * Builds the document stored in "schedule_json".
+     *
+     * <p>Schedules used to be saved as the bare "data" array. Special sessions arrive in a
+     * second array, so the stored form is now an object holding both. {@link #parse} reads
+     * either, which means a screen upgrading from an older build keeps playing from the array
+     * it already has until its next refresh replaces it.
+     */
+    public static String bundle(String dataArrayJson, JSONArray futuredSessions) {
+        try {
+            String data = dataArrayJson == null ? "" : dataArrayJson.trim();
+            JSONObject root = new JSONObject();
+            root.put("data", new JSONArray(data.startsWith("[") ? data : "[]"));
+            if (futuredSessions != null) root.put("futured_sessions", futuredSessions);
+            return root.toString();
+        } catch (Exception e) {
+            return dataArrayJson == null ? "[]" : dataArrayJson;
+        }
+    }
+
+    /**
+     * The "data" array of a stored schedule, whichever form it was saved in.
+     *
+     * <p>{@link #preservePptSlides} compares against the previously stored schedule and ignores
+     * anything that is not an array. Once schedules are stored as objects it would therefore
+     * silently stop preserving slides and blank decks on every refresh, so callers unwrap the
+     * array with this first.
+     */
+    public static String storedDataArray(String storedJson) {
+        try {
+            String t = storedJson == null ? "" : storedJson.trim();
+            if (t.startsWith("[")) return t;
+            if (t.startsWith("{")) {
+                JSONArray data = new JSONObject(t).optJSONArray("data");
+                if (data != null) return data.toString();
+            }
+        } catch (Exception ignored) { }
+        return "[]";
+    }
+
+    /**
+     * The special sessions held in a stored schedule, or null when it has none.
+     *
+     * <p>Used to carry special sessions across a refresh whose response does not mention them.
+     * A missing key means the endpoint did not speak about special sessions, not that the
+     * screen should forget the ones it was given at login -- taking it literally would quietly
+     * cancel a Christmas message days before it was due to appear. An explicitly empty array
+     * still clears them, so the backend can genuinely remove one.
+     */
+    public static JSONArray storedFuturedSessions(String storedJson) {
+        try {
+            String t = storedJson == null ? "" : storedJson.trim();
+            if (t.startsWith("{")) return new JSONObject(t).optJSONArray("futured_sessions");
+        } catch (Exception ignored) { }
+        return null;
     }
 
     /**
@@ -224,7 +400,7 @@ public class ContentSchedule {
      * Turns the backend's "pptData" array into one image item per slide, ordered by slide
      * number and each showing for its own "duration" seconds.
      */
-    private static List<MediaFile> expandPptSlides(JSONObject slot, int slotIndex) {
+    private static List<MediaFile> expandPptSlides(JSONObject slot, String idBase) {
         List<MediaFile> slides = new ArrayList<>();
         JSONArray arr = slot.optJSONArray("pptData");
         if (arr == null) return slides;
@@ -241,7 +417,7 @@ public class ContentSchedule {
                 // Slide URLs live under a per-deck hash directory, so replacing the deck
                 // produces new URLs -> new ids -> new local filenames -> automatic
                 // re-download, with the old slides evicted as unreferenced.
-                f.put("id", "ppt" + slotIndex + "_s" + slideNo);
+                f.put("id", idBase + "_s" + slideNo);
                 f.put("type", "image");   // every slide is a pre-rendered PNG
                 f.put("url", url);
                 f.put("fileSize", sl.optLong("fileSize", 0));

@@ -110,6 +110,9 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
     private ContentSchedule schedule;
     private NetworkSpeedMonitor speedMonitor;
     private String lastScheduleJson = "";       // to detect content changes across launches/updates
+    /** Guards against stacking playlist-manifest fetches while one is already in flight. */
+    private boolean resolvingPlaylists = false;
+    private au.com.birrung.tv.signage.playlist.PlaylistManifestStore manifestStore;
     private long lastContentErrorSync = 0;      // debounce for re-download after a playback error
     private long lastReconnectRefresh = 0;      // debounce the on-reconnect content check
     private static final long RECONNECT_REFRESH_MS = 3_000;
@@ -435,17 +438,56 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
         alertCancel.requestFocus(); // default focus for TV remote
     }
 
+    /** Cached playlist manifests. Created lazily so it cannot depend on onCreate ordering. */
+    private au.com.birrung.tv.signage.playlist.PlaylistManifestStore manifestStore() {
+        if (manifestStore == null) {
+            manifestStore = new au.com.birrung.tv.signage.playlist.PlaylistManifestStore(this);
+        }
+        return manifestStore;
+    }
+
     private void loadScheduleFromPrefs() {
         String json = prefs.getString("schedule_json", "[]");
         lastScheduleJson = json;
         companyName = prefs.getString("companyName", companyName);
-        schedule = ContentSchedule.parse(json, companyName, mqttServer);
+        // The store expands any "/play/..." playlist into its items from the local cache, so this
+        // stays synchronous and produces the same schedule with or without a connection.
+        schedule = ContentSchedule.parse(json, companyName, mqttServer, manifestStore());
         if (schedule.companyName != null && !schedule.companyName.isEmpty()) {
             companyName = schedule.companyName;
         }
     }
 
     private void runSync() {
+        // 1) Reflect what is playable RIGHT NOW, from local state only. This runs before any
+        //    network work on purpose: a screen that starts up offline must begin playing its
+        //    cached content straight away rather than waiting out a request that cannot succeed.
+        applyActivePlaylist();
+
+        // 2) A playlist slot names a set of items that live behind a second request, so the
+        //    manifests decide what the schedule actually contains. Refresh them, rebuild the
+        //    schedule if any changed, then sync. When nothing changed -- the usual case on a
+        //    reconnect -- the schedule is left exactly as it is.
+        if (resolvingPlaylists) return;
+        resolvingPlaylists = true;
+        au.com.birrung.tv.signage.playlist.PlaylistResolver.resolve(
+                this, lastScheduleJson, changed -> {
+            resolvingPlaylists = false;
+            if (isFinishing() || isDestroyed()) return;
+            if (changed) {
+                Log.e(TAG, "Playlist contents changed → rebuilding schedule");
+                loadScheduleFromPrefs();
+                applyActivePlaylist();
+            }
+            startSync();
+        });
+    }
+
+    /**
+     * Shows whichever session is active at this moment, or the appropriate empty screen.
+     * Pure local state: no network, no downloads.
+     */
+    private void applyActivePlaylist() {
         if (schedule == null || schedule.playlists.isEmpty()) {
             controller.stop();
             showNoSession();
@@ -462,6 +504,10 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
             controller.stop();
             showNoSession();
         }
+    }
+
+    private void startSync() {
+        if (schedule == null || schedule.playlists.isEmpty()) return;
 
         if (isSyncing) return; // don't stack syncs on top of each other
         isSyncing = true;

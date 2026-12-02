@@ -65,10 +65,25 @@ public class MediaFile {
     }
 
     /**
+     * A backend playlist ("/play/&lt;code&gt;") rather than a single media file.
+     *
+     * <p>This is checked ahead of every other type test because the backend labels playlists
+     * inconsistently: the same playlist arrives as {@code "type":"image"} in a regular session
+     * and {@code "type":"url"} in a special session. Left unguarded, the first would be
+     * downloaded and saved as a .jpg (it is an HTML page) and the second would be opened in a
+     * WebView, losing offline playback. Neither is right -- a playlist is expanded into its
+     * items by {@code ContentSchedule} and never handled as a file in its own right.
+     */
+    public boolean isPlaylist() {
+        return au.com.birrung.tv.signage.playlist.PlaylistManifest.isPlaylistUrl(url);
+    }
+
+    /**
      * Web content shown in a WebView rather than downloaded: a YouTube link, or anything the
      * backend marks as {@code "type":"url"}. These are streamed and need internet.
      */
     public boolean isWeb() {
+        if (isPlaylist()) return false;
         return isYouTube() || "url".equalsIgnoreCase(type) || "web".equalsIgnoreCase(type);
     }
 
@@ -79,19 +94,19 @@ public class MediaFile {
      * than being mistaken for an image and handed to the image loader.
      */
     public boolean isPpt() {
-        if (isWeb()) return false;
+        if (isPlaylist() || isWeb()) return false;
         String e = urlExt();
         return "ppt".equalsIgnoreCase(type) || "pptx".equalsIgnoreCase(type)
                 || e.equals(".ppt") || e.equals(".pptx");
     }
 
     public boolean isPdf() {
-        if (isWeb()) return false;
+        if (isPlaylist() || isWeb()) return false;
         return "pdf".equalsIgnoreCase(type) || urlExt().equals(".pdf");
     }
 
     public boolean isVideo() {
-        if (isWeb() || isPdf() || isPpt()) return false;
+        if (isPlaylist() || isWeb() || isPdf() || isPpt()) return false;
         if ("video".equalsIgnoreCase(type)) return true;
         switch (urlExt()) {
             case ".mp4": case ".mkv": case ".webm": case ".3gp": case ".mov": case ".m4v":
@@ -101,6 +116,7 @@ public class MediaFile {
     }
 
     public boolean isImage() {
+        if (isPlaylist()) return false;
         if (isWeb() || isPdf() || isPpt() || isVideo()) return false; // never misclassify these
         if ("image".equalsIgnoreCase(type)) return true;
         switch (urlExt()) {

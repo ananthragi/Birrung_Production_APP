@@ -256,7 +256,13 @@ public class ApiDataSync {
 
                     JSONArray scheduleArray = jsonObject.optJSONArray("data"); // your API field
                     if (scheduleArray != null) {
-                        editor.putString("schedule_json", scheduleArray.toString());
+                        // Special one-off sessions ride alongside the regular schedule. They are
+                        // stored together so a screen that restarts offline still knows about a
+                        // date-pinned session it has not reached yet.
+                        editor.putString("schedule_json",
+                                au.com.birrung.tv.signage.model.ContentSchedule.bundle(
+                                        scheduleArray.toString(),
+                                        jsonObject.optJSONArray("futured_sessions")));
                     }
                     editor.apply();
 
@@ -381,9 +387,23 @@ public class ApiDataSync {
                 // This endpoint can return a PowerPoint deck without its slides (as type
                 // "unknown format"), which would otherwise wipe out slides we already hold
                 // and leave the screen empty. Keep the slides for a deck we already know.
+                String storedSchedule = userdata.getString("schedule_json", "");
+                String previousData = au.com.birrung.tv.signage.model.ContentSchedule
+                        .storedDataArray(storedSchedule);
                 String scheduleJson = au.com.birrung.tv.signage.model.ContentSchedule
-                        .preservePptSlides(scheduleArray, userdata.getString("schedule_json", ""));
-                editor1.putString("schedule_json", scheduleJson);
+                        .preservePptSlides(scheduleArray, previousData);
+
+                // Keep the special sessions when this response says nothing about them. Only a
+                // response that actually carries the key is allowed to change them, otherwise a
+                // routine refresh would cancel a session the screen is holding for a future date.
+                JSONArray futured = jsonObject.optJSONArray("futured_sessions");
+                if (futured == null) {
+                    futured = au.com.birrung.tv.signage.model.ContentSchedule
+                            .storedFuturedSessions(storedSchedule);
+                }
+                editor1.putString("schedule_json",
+                        au.com.birrung.tv.signage.model.ContentSchedule.bundle(
+                                scheduleJson, futured));
 
                 // The admin panel advertises the current build here. Returns immediately; the
                 // download runs in the background and never holds up the schedule.

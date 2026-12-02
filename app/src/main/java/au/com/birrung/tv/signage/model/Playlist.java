@@ -23,8 +23,23 @@ public class Playlist {
     public final String endTime;    // "HH:mm"
     public final List<MediaFile> files;
 
+    /**
+     * Calendar window for a special ("futured") session, as "yyyy-MM-dd"; empty for an ordinary
+     * session. A special session replaces the normal schedule on the days it covers -- a
+     * Christmas message on 25 December -- and once the day is over the regular sessions resume
+     * on their own, with nothing to switch back.
+     */
+    public final String fromDate;
+    public final String toDate;
+
     public Playlist(String id, String name, String version, boolean isDefault,
                     String startTime, String endTime, List<MediaFile> files) {
+        this(id, name, version, isDefault, startTime, endTime, files, "", "");
+    }
+
+    public Playlist(String id, String name, String version, boolean isDefault,
+                    String startTime, String endTime, List<MediaFile> files,
+                    String fromDate, String toDate) {
         this.id = id == null ? "" : id;
         this.name = name == null ? "" : name;
         this.version = version == null ? "" : version;
@@ -32,6 +47,38 @@ public class Playlist {
         this.startTime = startTime;
         this.endTime = endTime;
         this.files = files;
+        this.fromDate = fromDate == null ? "" : fromDate.trim();
+        this.toDate = toDate == null ? "" : toDate.trim();
+    }
+
+    /** A special session, i.e. one pinned to particular calendar dates. */
+    public boolean isSpecial() {
+        return !fromDate.isEmpty() || !toDate.isEmpty();
+    }
+
+    /**
+     * Whether this session applies on the given "yyyy-MM-dd" date.
+     *
+     * <p>Ordinary sessions apply every day. Special sessions apply only inside their date range,
+     * inclusive at both ends -- the sample payload uses the same value for fromDate and toDate
+     * to mean a single day.
+     *
+     * <p>ISO dates sort lexicographically, so plain string comparison is a correct range test
+     * and avoids parsing (and the timezone traps that come with it).
+     */
+    public boolean appliesOn(String today) {
+        if (!isSpecial()) return true;
+        if (today == null || today.isEmpty()) return false;
+        String from = fromDate.isEmpty() ? toDate : fromDate;
+        String to = toDate.isEmpty() ? fromDate : toDate;
+        return today.compareTo(from) >= 0 && today.compareTo(to) <= 0;
+    }
+
+    /** Today on the device, as "yyyy-MM-dd" -- the same clock the session times use. */
+    public static String today() {
+        Calendar c = Calendar.getInstance();
+        return String.format(java.util.Locale.US, "%04d-%02d-%02d",
+                c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH));
     }
 
     /** A slot that covers the whole day (a "forever"/default slot, not a timed session). */
@@ -98,7 +145,9 @@ public class Playlist {
                 o.optBoolean("isDefault", false),
                 o.optString("startTime", "00:00"),
                 o.optString("endTime", "24:00"),
-                files
+                files,
+                o.optString("fromDate", ""),
+                o.optString("toDate", "")
         );
     }
 }
