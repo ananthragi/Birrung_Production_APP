@@ -164,6 +164,79 @@ public class PlaylistScheduleTest {
         assertTrue(s.playlists.isEmpty());
     }
 
+    // ---------------------------------------------------------------- playlist edits
+
+    /** The same playlist after a fourth item was added from the admin panel. */
+    private static final String MANIFEST_V2 =
+            "{\"name\":\"Ananth\",\"version\":\"2026-12-02 22:28:45\",\"slide\":10,\"gap\":false,"
+            + "\"items\":["
+            + "{\"kind\":\"image\",\"url\":\"https://sandbox.birrung.com.au/uploads/playlists/pl15_a.png\",\"dur\":10,\"name\":\"a\"},"
+            + "{\"kind\":\"image\",\"url\":\"https://sandbox.birrung.com.au/uploads/playlists/pl15_b.jpg\",\"dur\":10,\"name\":\"b\"},"
+            + "{\"kind\":\"video\",\"url\":\"https://sandbox.birrung.com.au/uploads/playlists/pl15_c.mp4\",\"dur\":9,\"name\":\"c\"},"
+            + "{\"kind\":\"image\",\"url\":\"https://sandbox.birrung.com.au/uploads/playlists/pl15_d.png\",\"dur\":10,\"name\":\"menu\"}"
+            + "]}";
+
+    /** The same playlist with a new item inserted at the FRONT rather than appended. */
+    private static final String MANIFEST_INSERTED_FIRST =
+            "{\"name\":\"Ananth\",\"version\":\"2026-12-02 23:00:00\",\"slide\":10,\"gap\":false,"
+            + "\"items\":["
+            + "{\"kind\":\"image\",\"url\":\"https://sandbox.birrung.com.au/uploads/playlists/pl15_d.png\",\"dur\":10,\"name\":\"menu\"},"
+            + "{\"kind\":\"image\",\"url\":\"https://sandbox.birrung.com.au/uploads/playlists/pl15_a.png\",\"dur\":10,\"name\":\"a\"},"
+            + "{\"kind\":\"image\",\"url\":\"https://sandbox.birrung.com.au/uploads/playlists/pl15_b.jpg\",\"dur\":10,\"name\":\"b\"},"
+            + "{\"kind\":\"video\",\"url\":\"https://sandbox.birrung.com.au/uploads/playlists/pl15_c.mp4\",\"dur\":9,\"name\":\"c\"}"
+            + "]}";
+
+    private static java.util.List<String> localNames(String manifest) {
+        FakeSource src = new FakeSource();
+        src.bodies.put(PLAY_URL, manifest);
+        ContentSchedule s = ContentSchedule.parse(TIMED_SESSIONS, "c", "m", src);
+        java.util.List<String> names = new java.util.ArrayList<>();
+        for (MediaFile f : s.playlists.get(0).files) names.add(f.localFileName());
+        return names;
+    }
+
+    @Test
+    public void anItemAddedInThePanelAppearsOnTheNextRefresh() {
+        assertEquals(3, localNames(MANIFEST).size());
+        assertEquals(4, localNames(MANIFEST_V2).size());
+    }
+
+    @Test
+    public void addingAnItemDoesNotRedownloadTheExistingOnes() {
+        java.util.List<String> before = localNames(MANIFEST);
+        java.util.List<String> after = localNames(MANIFEST_V2);
+        assertTrue("the three original items must keep their local files",
+                after.containsAll(before));
+    }
+
+    @Test
+    public void insertingAnItemAtTheFrontDoesNotRenameTheRest() {
+        // The expensive mistake: ids taken from an item's position would change for every item
+        // after an insertion, so a one-item edit would re-download the whole playlist.
+        java.util.List<String> before = localNames(MANIFEST);
+        java.util.List<String> after = localNames(MANIFEST_INSERTED_FIRST);
+        assertEquals(4, after.size());
+        assertTrue(after.containsAll(before));
+    }
+
+    @Test
+    public void insertingAnItemStillChangesThePlayOrder() {
+        FakeSource src = new FakeSource();
+        src.bodies.put(PLAY_URL, MANIFEST_INSERTED_FIRST);
+        ContentSchedule s = ContentSchedule.parse(TIMED_SESSIONS, "c", "m", src);
+        Playlist p = s.playlists.get(0);
+        // Stable file names must not cost us the manifest's ordering.
+        assertTrue(p.files.get(0).url.endsWith("pl15_d.png"));
+        assertEquals(1, p.files.get(0).order);
+        assertEquals(4, p.files.get(3).order);
+    }
+
+    @Test
+    public void removingAnItemDropsItFromTheSession() {
+        assertEquals(4, localNames(MANIFEST_V2).size());
+        assertEquals(3, localNames(MANIFEST).size());
+    }
+
     // ---------------------------------------------------------------- selection
 
     @Test
