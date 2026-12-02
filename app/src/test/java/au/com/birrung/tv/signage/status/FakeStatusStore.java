@@ -50,9 +50,16 @@ class FakeStatusStore implements StatusStore {
     }
 
     @Override
+    public void markAbandoned(long id, String reason, long whenMs) {
+        replace(id, e -> new SessionStatusEvent(e.id, e.sessionId, e.status, e.createdAt,
+                SessionStatusEvent.STATE_ABANDONED, e.retryCount, reason, whenMs, e.lastAttemptAt));
+    }
+
+    @Override
     public int deleteSyncedBefore(long cutoffMs) {
         int before = rows.size();
-        rows.removeIf(e -> SessionStatusEvent.STATE_SYNCED.equals(e.syncState)
+        rows.removeIf(e -> (SessionStatusEvent.STATE_SYNCED.equals(e.syncState)
+                            || SessionStatusEvent.STATE_ABANDONED.equals(e.syncState))
                 && e.syncedAt != null && e.syncedAt < cutoffMs);
         return before - rows.size();
     }

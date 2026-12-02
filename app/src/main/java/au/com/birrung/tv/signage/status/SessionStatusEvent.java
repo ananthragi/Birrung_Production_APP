@@ -9,6 +9,12 @@ public class SessionStatusEvent {
     public static final String STATE_PENDING = "pending";
     public static final String STATE_SYNCED  = "synced";
     public static final String STATE_FAILED  = "failed";
+    /**
+     * Given up on. Either the server answered that the session does not exist, or the record
+     * outlived every reasonable attempt. An abandoned record no longer blocks a sign-in -- a
+     * screen must never be left permanently unusable by a message it cannot deliver.
+     */
+    public static final String STATE_ABANDONED = "abandoned";
 
     public final long id;
     public final String sessionId;   // kept per record: a pending logout must still know

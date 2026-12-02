@@ -15,12 +15,15 @@ class FakeTransport implements StatusTransport {
     /** Sessions/statuses that should fail; empty means everything succeeds. */
     boolean failEverything = false;
     int failUntilAttempt = 0;      // fail the first N calls, then succeed
+    /** Answer every call with a definitive rejection, as the server does for a deleted screen. */
+    boolean rejectEverything = false;
     private int calls = 0;
 
     @Override
     public Result send(String sessionId, int status) {
         calls++;
         sent.add(new Sent(sessionId, status));
+        if (rejectEverything) return Result.rejected("screen no longer exists: Screen not found.");
         if (failEverything || calls <= failUntilAttempt) return Result.fail("boom");
         return Result.ok();
     }

@@ -61,6 +61,13 @@ public class StatusApi implements StatusTransport {
             // HTTP 200 alone proves nothing here: the failure case also returns 200, and it
             // arrives as text/html even though the body is JSON. The body is the only truth.
             if (!isSuccessBody(body)) {
+                // A server that positively states the screen does not exist is not a server
+                // that might succeed later: there is no session left to close. Retrying such a
+                // record forever leaves the screen unable to sign in again, recoverable only by
+                // clearing app data on site.
+                if (isGone(response.code(), body)) {
+                    return Result.rejected("screen no longer exists: " + shorten(body));
+                }
                 return Result.fail("server rejected it: " + shorten(body));
             }
             return Result.ok();
@@ -92,6 +99,23 @@ public class StatusApi implements StatusTransport {
         } catch (Throwable t) {
             return false;   // unparseable -> treat as a failure, never as success
         }
+    }
+
+    /**
+     * Whether the reply means "this session does not exist here", as opposed to any other
+     * failure.
+     *
+     * <p>The application server answers an unknown session with HTTP 200 and the plain text
+     * "Screen not found.". A 2xx is required precisely so that a proxy or gateway error page --
+     * which is a transport failure and must be retried -- cannot be read as a rejection just
+     * because it happens to contain the words "not found".
+     */
+    static boolean isGone(int httpCode, String body) {
+        if (httpCode < 200 || httpCode >= 300) return false;
+        if (body == null) return false;
+        String b = body.toLowerCase().trim();
+        if (b.isEmpty() || b.length() > 200) return false;   // a real page, not a short verdict
+        return b.contains("not found") || b.contains("no such screen");
     }
 
     private static String shorten(String s) {
