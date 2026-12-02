@@ -24,6 +24,12 @@ public interface StatusStore {
     /** Keeps the record pending, raises its retry count and stores why it failed. */
     void markAttemptFailed(long id, String error);
 
+    /**
+     * Gives up on a record for good. It stops being pending, so it can no longer hold back a
+     * sign-in, and it is cleaned up on the same schedule as a synced one.
+     */
+    void markAbandoned(long id, String reason, long whenMs);
+
     /** Drops synced records older than the cut-off. Returns how many went. */
     int deleteSyncedBefore(long cutoffMs);
 }

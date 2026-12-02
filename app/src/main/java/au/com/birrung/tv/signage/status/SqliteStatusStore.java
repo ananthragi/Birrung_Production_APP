@@ -151,12 +151,31 @@ public class SqliteStatusStore extends SQLiteOpenHelper implements StatusStore {
     }
 
     @Override
+    public void markAbandoned(long id, String reason, long whenMs) {
+        try {
+            ContentValues v = new ContentValues();
+            v.put(C_STATE, SessionStatusEvent.STATE_ABANDONED);
+            // Reuse the timestamp column so an abandoned record is tidied away on the same
+            // schedule as a synced one. No schema change, so no migration on devices already
+            // in the field.
+            v.put(C_SYNCED, whenMs);
+            v.put(C_ERROR, reason == null ? "" : reason);
+            getWritableDatabase().update(TABLE, v, C_ID + " = ?", new String[]{ String.valueOf(id) });
+            Log.e(TAG, "Abandoned #" + id + ": " + reason);
+        } catch (Throwable t) {
+            Log.e(TAG, "Could not abandon #" + id + ": " + t.getMessage());
+        }
+    }
+
+    @Override
     public int deleteSyncedBefore(long cutoffMs) {
         try {
             int n = getWritableDatabase().delete(TABLE,
-                    C_STATE + " = ? AND " + C_SYNCED + " IS NOT NULL AND " + C_SYNCED + " < ?",
-                    new String[]{ SessionStatusEvent.STATE_SYNCED, String.valueOf(cutoffMs) });
-            if (n > 0) Log.e(TAG, "Removed " + n + " synced record(s) older than the cut-off");
+                    C_STATE + " IN (?, ?) AND " + C_SYNCED + " IS NOT NULL AND " + C_SYNCED + " < ?",
+                    new String[]{ SessionStatusEvent.STATE_SYNCED,
+                                  SessionStatusEvent.STATE_ABANDONED,
+                                  String.valueOf(cutoffMs) });
+            if (n > 0) Log.e(TAG, "Removed " + n + " finished record(s) older than the cut-off");
             return n;
         } catch (Throwable t) {
             Log.e(TAG, "Cleanup failed: " + t.getMessage());

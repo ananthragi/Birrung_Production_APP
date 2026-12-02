@@ -18,6 +18,20 @@ public class StatusSyncQueue {
     /** Synced records are kept this long for diagnosis, then removed. */
     static final long KEEP_SYNCED_MS = 7L * 24 * 60 * 60 * 1000;
 
+    /**
+     * How long an undeliverable record is persevered with before it is abandoned.
+     *
+     * <p>A screen is blocked from signing in while a sign-out is still queued, which is correct
+     * for a sign-out that is merely late. It is not correct forever: without a limit, one
+     * message the server will not accept leaves the screen permanently unusable, and the only
+     * way out is someone clearing app data on site. A week is far longer than any outage this
+     * is meant to survive, and a sign-out that old has no value left.
+     */
+    static final long GIVE_UP_AFTER_MS = 7L * 24 * 60 * 60 * 1000;
+
+    /** A second, independent stop so a fast-failing record cannot spin indefinitely. */
+    static final int MAX_ATTEMPTS = 25;
+
     /** Only one pass at a time: connectivity changes, resume and login can all fire together. */
     private final AtomicBoolean running = new AtomicBoolean(false);
 
@@ -61,8 +75,22 @@ public class StatusSyncQueue {
         try {
             List<SessionStatusEvent> pending = store.pendingOldestFirst();
             for (SessionStatusEvent e : pending) {
+                // Worn out before it was ever sent: drop it and carry on down the queue. It is
+                // gone, so it cannot block anything behind it either.
+                if (isExhausted(e)) {
+                    store.markAbandoned(e.id, "gave up after " + e.retryCount
+                            + " attempt(s): " + e.lastError, clock.now());
+                    continue;
+                }
                 if (!isDue(e)) return false;        // still backing off; keep the order intact
+
                 StatusTransport.Result r = transport.send(e.sessionId, e.status);
+                if (r.permanent) {
+                    // The server has answered for good. Nothing to deliver and nothing to wait
+                    // for, so this must not keep a sign-in locked out.
+                    store.markAbandoned(e.id, r.error, clock.now());
+                    continue;
+                }
                 if (!r.success) {
                     store.markAttemptFailed(e.id, r.error);
                     return false;                   // stop the pass, preserve ordering
@@ -74,6 +102,12 @@ public class StatusSyncQueue {
         } finally {
             running.set(false);
         }
+    }
+
+    /** True when a record has been tried for long enough, or often enough, to give up on. */
+    private boolean isExhausted(SessionStatusEvent e) {
+        if (e.retryCount >= MAX_ATTEMPTS) return true;
+        return e.retryCount > 0 && clock.now() - e.createdAt >= GIVE_UP_AFTER_MS;
     }
 
     /**
