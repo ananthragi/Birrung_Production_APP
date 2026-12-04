@@ -44,6 +44,17 @@ public class PlaylistResolver {
         void onResolved(boolean changed);
     }
 
+    /**
+     * How long a playlist is trusted without re-asking, when the server has not said anything.
+     *
+     * <p>The backend announces playlist edits with "content_updated", and that is what normally
+     * brings a change down. This interval is only the backstop for a message that never arrives
+     * -- a reconnect at the wrong moment, a dropped notification -- so a screen cannot sit on
+     * stale content indefinitely. It also keeps a download-retry loop from refetching every
+     * manifest every fifteen seconds while a connection is poor.
+     */
+    private static final long RECHECK_INTERVAL_MS = 10 * 60_000L;
+
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
@@ -61,7 +72,7 @@ public class PlaylistResolver {
      * device is offline, so the caller can rely on it to continue the sync.
      */
     public static void resolve(final Context context, final String scheduleJson,
-                               final Callback cb) {
+                               final boolean force, final Callback cb) {
         final Context app = context.getApplicationContext();
         EXECUTOR.execute(() -> {
             boolean changed = false;
@@ -69,8 +80,21 @@ public class PlaylistResolver {
                 Set<String> urls = playlistUrlsIn(scheduleJson);
                 if (!urls.isEmpty()) {
                     PlaylistManifestStore store = new PlaylistManifestStore(app);
+                    long now = System.currentTimeMillis();
                     for (String url : urls) {
-                        if (fetchInto(store, url)) changed = true;
+                        // A playlist keeps its URL when its contents are edited, so the schedule
+                        // alone can never reveal that an item was added, removed, reordered or
+                        // retimed. "content_updated" is the server saying so, and it is always
+                        // acted on. Without it, re-ask only occasionally -- and always when the
+                        // playlist has never been fetched, or nothing could play at all.
+                        boolean mustAsk = force
+                                || !store.has(url)
+                                || now - store.lastCheckedAt(url) >= RECHECK_INTERVAL_MS;
+                        if (!mustAsk) continue;
+
+                        boolean updated = fetchInto(store, url);
+                        store.markChecked(url, now);
+                        if (updated) changed = true;
                     }
                 }
             } catch (Throwable t) {

@@ -112,6 +112,11 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
     private String lastScheduleJson = "";       // to detect content changes across launches/updates
     /** Guards against stacking playlist-manifest fetches while one is already in flight. */
     private boolean resolvingPlaylists = false;
+    /**
+     * Set when the server reports that playlist contents changed. Cleared as soon as it has
+     * been acted on, so one announcement causes exactly one forced refresh.
+     */
+    private volatile boolean forcePlaylistRefresh = false;
     private au.com.birrung.tv.signage.playlist.PlaylistManifestStore manifestStore;
     private long lastContentErrorSync = 0;      // debounce for re-download after a playback error
     private long lastReconnectRefresh = 0;      // debounce the on-reconnect content check
@@ -470,8 +475,12 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
         //    reconnect -- the schedule is left exactly as it is.
         if (resolvingPlaylists) return;
         resolvingPlaylists = true;
+        // Consume the announcement: it forces this one pass, and a later routine sync must not
+        // be made to repeat the work.
+        final boolean force = forcePlaylistRefresh;
+        forcePlaylistRefresh = false;
         au.com.birrung.tv.signage.playlist.PlaylistResolver.resolve(
-                this, lastScheduleJson, changed -> {
+                this, lastScheduleJson, force, changed -> {
             resolvingPlaylists = false;
             if (isFinishing() || isDestroyed()) return;
             if (changed) {
@@ -688,6 +697,10 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
         if (message.equals(lastMqttMsg) && now - lastMqttTime < 3000) return; // de-dupe
         lastMqttMsg = message;
         lastMqttTime = now;
+        if (au.com.birrung.tv.signage.playlist.ContentUpdate.announcedIn(message)) {
+            Log.e(TAG, "MQTT reports updated playlist content");
+            forcePlaylistRefresh = true;
+        }
         runOnUiThread(this::refreshFromServer);
     }
 
@@ -698,6 +711,12 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
         dataSync.MQTTAPicall(sessionId, time, "", 0, 0, (status, mqttUrl) -> {
             if ("1".equals(status)) {
                 mqttServer = prefs.getString("mqttServer", mqttServer);
+                // The refresh response carries the same announcement the MQTT payload may have.
+                if (prefs.getBoolean("content_updated", false)) {
+                    Log.e(TAG, "Server reports updated playlist content");
+                    forcePlaylistRefresh = true;
+                    prefs.edit().putBoolean("content_updated", false).apply();
+                }
                 loadScheduleFromPrefs();
                 runSync();
             }
