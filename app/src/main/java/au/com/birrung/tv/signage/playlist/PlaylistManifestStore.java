@@ -53,6 +53,23 @@ public class PlaylistManifestStore implements PlaylistManifest.Source {
         return !rawJson(playUrl).isEmpty();
     }
 
+    /** When this playlist was last asked about, as epoch ms; 0 when never. */
+    public long lastCheckedAt(String playUrl) {
+        if (playUrl == null || playUrl.isEmpty()) return 0L;
+        return prefs.getLong(key(playUrl) + "_at", 0L);
+    }
+
+    /**
+     * Records that the server was asked about this playlist, whatever the answer was.
+     *
+     * <p>Kept separate from the manifest body: a check that found no change still counts as a
+     * check, and should postpone the next routine one just as much as a check that found one.
+     */
+    public void markChecked(String playUrl, long whenMs) {
+        if (playUrl == null || playUrl.isEmpty()) return;
+        prefs.edit().putLong(key(playUrl) + "_at", whenMs).apply();
+    }
+
     /**
      * Stores a manifest body.
      *

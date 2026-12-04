@@ -405,6 +405,14 @@ public class ApiDataSync {
                         au.com.birrung.tv.signage.model.ContentSchedule.bundle(
                                 scheduleJson, futured));
 
+                // A playlist keeps the same URL when its items are edited, so no amount of
+                // comparing schedules can reveal that one changed. This flag is the server
+                // saying so, and it is the only reliable signal for an added, removed,
+                // reordered or retimed item. Read leniently: 1 and "1" both mean yes.
+                editor1.putBoolean("content_updated",
+                        au.com.birrung.tv.signage.playlist.ContentUpdate.means(
+                                jsonObject.optString("content_updated", "0")));
+
                 // The admin panel advertises the current build here. Returns immediately; the
                 // download runs in the background and never holds up the schedule.
                 au.com.birrung.tv.signage.update.AppUpdateManager.check(

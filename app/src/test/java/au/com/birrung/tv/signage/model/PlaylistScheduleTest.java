@@ -1,6 +1,7 @@
 package au.com.birrung.tv.signage.model;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -235,6 +236,40 @@ public class PlaylistScheduleTest {
     public void removingAnItemDropsItFromTheSession() {
         assertEquals(4, localNames(MANIFEST_V2).size());
         assertEquals(3, localNames(MANIFEST).size());
+    }
+
+    // ---------------------------------------------------------------- content_updated
+
+    @Test
+    public void theServerFlagIsReadInEitherFormTheBackendSendsIt() {
+        assertTrue(au.com.birrung.tv.signage.playlist.ContentUpdate.means("1"));
+        assertTrue(au.com.birrung.tv.signage.playlist.ContentUpdate.means(" 1 "));
+        assertTrue(au.com.birrung.tv.signage.playlist.ContentUpdate.means("true"));
+    }
+
+    @Test
+    public void anythingElseMeansNoUpdate() {
+        // Misreading this as "yes" costs only a wasted request; misreading it as "no" leaves a
+        // screen showing content the client has already changed, so only a known yes counts.
+        for (String v : new String[]{"0", "", "  ", "2", "yes", "null", null}) {
+            assertFalse("should not mean updated: " + v,
+                    au.com.birrung.tv.signage.playlist.ContentUpdate.means(v));
+        }
+    }
+
+    @Test
+    public void anMqttPayloadCanAnnounceAnUpdate() {
+        assertTrue(au.com.birrung.tv.signage.playlist.ContentUpdate.announcedIn("{\"content_updated\":1}"));
+        assertTrue(au.com.birrung.tv.signage.playlist.ContentUpdate.announcedIn("{\"content_updated\":\"1\",\"x\":2}"));
+        assertFalse(au.com.birrung.tv.signage.playlist.ContentUpdate.announcedIn("{\"content_updated\":0}"));
+    }
+
+    @Test
+    public void aNonJsonMqttPayloadIsNotAnAnnouncement() {
+        // The message has historically been a bare trigger such as "CALL_API".
+        for (String m : new String[]{"CALL_API", "", "not json", "[1,2]", null}) {
+            assertFalse(au.com.birrung.tv.signage.playlist.ContentUpdate.announcedIn(m));
+        }
     }
 
     // ---------------------------------------------------------------- selection
