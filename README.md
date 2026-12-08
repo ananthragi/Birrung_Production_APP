@@ -39,7 +39,8 @@ Playback priority the player follows:
 
 ## 3. Project Structure & Code Locations
 
-All packages are under `app/src/main/java/com/cilpl/Cynergytx_admin/`.
+All packages are under `app/src/main/java/au/com/birrung/tv/`, matching the
+application id `au.com.birrung.tv`.
 
 ```
 Activites/
@@ -48,14 +49,23 @@ Activites/
   SignagePlayerActivity.java   → MAIN player screen + orchestrator
   MqttHelper.java              → MQTT connect / subscribe (realtime updates)
   MySingleton.java             → shared Volley RequestQueue (one per app)
+  RootAutoUpdateService.java   → sideload self-update (fetch + install a newer APK)
 
 signage/
   model/
     ContentSchedule.java       → parses the schedule, picks the active session
-    Playlist.java              → one session (start/end time) + its files
+    Playlist.java              → one session (time window + date range) and its files
     MediaFile.java             → one media item; type detection (video/image/pdf)
   player/
-    PlaylistController.java     → the playback engine (video/image/pdf, switching, fallback)
+    PlaylistController.java    → the playback engine (video/image/pdf, switching, fallback)
+  playlist/
+    PlaylistResolver.java      → fetches the manifest behind every playlist URL, and caches it
+    PlaylistManifest.java      → the contents of a backend playlist, as served by /play/<code>
+    PlaylistManifestStore.java → remembers each manifest, so a screen that reboots offline
+                                 still knows what the playlist holds
+    ContentUpdate.java         → reads the server's content_updated announcement
+    PlaylistReadiness.java     → fingerprints a playlist; decides when it is worth reporting
+    PlaylistReadyReporter.java → posts update-status once every item is on local storage
   storage/
     LocalStorageManager.java   → local content folder, 8 GB budget, LRU eviction
     MediaDownloadManager.java  → resumable download (.part → atomic rename)
@@ -63,10 +73,20 @@ signage/
   sync/
     ContentSyncManager.java    → download-then-play orchestration (background thread)
     SyncReport.java            → per-sync summary (downloaded / failed / shortfall)
+  status/
+    SessionStatusManager.java  → what the rest of the app talks to; records sign-in/sign-out
+                                 locally first, pushes to the server afterwards
+    StatusSyncQueue.java       → delivers queued events oldest first, with retries
+    StatusStore.java           → interface for events awaiting the server (keeps the queue
+                                 testable on the JVM)
+    SqliteStatusStore.java     → the SQLite implementation, in its own database file
+    StatusApi.java             → the one place that knows the status endpoint
+    ContentStatusApi.java      → the update-status endpoint (playlist ready for offline play)
   net/
     NetworkSpeedMonitor.java   → continuous internet speed probe (low-bandwidth indicator)
   StorageStatusReporter.java   → reports storage/status back to the backend
 
+Database/SqlLiteDb.java        → the app's original SQLite helper
 Services/ApiDataSync.java      → REST calls (login / schedule refresh / status)
 NetworkCalling/ServerURL.java  → all backend endpoints
 NetworkCalling/NetworkServiceCall.java → Volley request wrapper
