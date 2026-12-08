@@ -378,6 +378,21 @@ public class ApiDataSync {
         public void onJSONObjectResponse(JSONObject jsonObject) {
             try {
                 Log.e("mqttupdate", jsonObject.toString());
+
+                // A deleted screen answers with {"error":"No Activation Code Found"} and no
+                // schedule. Check before touching "status", which is absent from that reply:
+                // reading it throws, and the catch below would swallow the whole thing, which
+                // is exactly why a deleted screen used to keep playing.
+                if (au.com.birrung.tv.signage.status.ActivationCheck.revoked(jsonObject)) {
+                    String reason = jsonObject.optString("error",
+                            jsonObject.optString("message", "activation code not found"));
+                    Log.e("mqttupdate", "Screen is no longer activated: " + reason);
+                    carteResponse.apiStatus(
+                            au.com.birrung.tv.signage.status.ActivationCheck.STATUS_REVOKED,
+                            reason);
+                    return;
+                }
+
                 String status = jsonObject.getString("status");
                 String offLine = jsonObject.getString("offLine");
                 String mqttServerurl = jsonObject.getString("MQTT_URL");

@@ -122,6 +122,9 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
      * Separate from {@link #forcePlaylistRefresh}, which is consumed as soon as the manifests
      * are re-fetched -- this one has to survive until the sync finishes and the report is sent.
      */
+    /** Set once the server says this screen's activation code is gone; stops any second sign-out. */
+    private volatile boolean activationRevoked = false;
+
     private volatile boolean serverAnnouncedUpdate = false;
     private au.com.birrung.tv.signage.playlist.PlaylistManifestStore manifestStore;
     private long lastContentErrorSync = 0;      // debounce for re-download after a playback error
@@ -489,6 +492,10 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
     }
 
     private void runSync() {
+        // Nothing left to sync for a screen whose activation code has been revoked, and the
+        // sessionId a sync would report against has already been cleared.
+        if (activationRevoked) return;
+
         // 1) Reflect what is playable RIGHT NOW, from local state only. This runs before any
         //    network work on purpose: a screen that starts up offline must begin playing its
         //    cached content straight away rather than waiting out a request that cannot succeed.
@@ -762,12 +769,18 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
      *                  so it must never be collapsed into a neighbouring poll.
      */
     private void refreshFromServer(boolean immediate) {
+        if (activationRevoked) return;      // signing out; the session is already cleared
         if (!helperClass.checkInternetConnection(this)) return;
         long now = System.currentTimeMillis();
         if (!immediate && now - lastRefreshAt < MIN_REFRESH_GAP_MS) return;
         lastRefreshAt = now;
         String time = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date());
         dataSync.MQTTAPicall(sessionId, time, "", 0, 0, (status, mqttUrl) -> {
+            if (au.com.birrung.tv.signage.status.ActivationCheck.STATUS_REVOKED.equals(status)) {
+                // mqttUrl carries the server's reason on this branch.
+                handleActivationRevoked(mqttUrl);
+                return;
+            }
             if ("1".equals(status)) {
                 mqttServer = prefs.getString("mqttServer", mqttServer);
                 // The refresh response carries the same announcement the MQTT payload may have.
@@ -791,6 +804,44 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
                     runSync();
                 }
             }
+        });
+    }
+
+    /**
+     * The screen was deleted in the admin portal, so its activation code is gone. Sign out
+     * locally and go back to the login page, where whoever is on site can activate the screen
+     * again with a new code.
+     *
+     * <p>Unlike the logout button this sends nothing to the server. There is no screen left to
+     * sign out of, and a status event recorded against a code that no longer exists could never
+     * be delivered -- it would sit in the queue and block the next sign-in, which is the trap
+     * the undeliverable-logout fix closed.
+     */
+    private void handleActivationRevoked(String reason) {
+        if (activationRevoked) return;      // one response is enough; polls may overlap
+        activationRevoked = true;
+        Log.e(TAG, "Activation code is no longer valid (" + reason + ") -> signing out");
+
+        pollHandler.removeCallbacks(pollRunnable);
+        if (mqttHelper != null) {
+            try { mqttHelper.disconnect(); } catch (Throwable ignored) { }
+        }
+
+        prefs.edit().clear().apply();
+        // The readiness confirmation lives in its own prefs file and would otherwise outlive
+        // the session it belongs to.
+        getSharedPreferences("playlist_ready", MODE_PRIVATE).edit().clear().apply();
+
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            android.widget.Toast.makeText(this,
+                    "This screen is no longer registered. Please activate it again.",
+                    android.widget.Toast.LENGTH_LONG).show();
+            Intent i = new Intent(this, LoginActivity.class);
+            i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK
+                    | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            startActivity(i);
+            finish();
         });
     }
 
