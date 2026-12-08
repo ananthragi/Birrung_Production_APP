@@ -117,6 +117,12 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
      * been acted on, so one announcement causes exactly one forced refresh.
      */
     private volatile boolean forcePlaylistRefresh = false;
+    /**
+     * The server announced a content change and is waiting to be told the screen has caught up.
+     * Separate from {@link #forcePlaylistRefresh}, which is consumed as soon as the manifests
+     * are re-fetched -- this one has to survive until the sync finishes and the report is sent.
+     */
+    private volatile boolean serverAnnouncedUpdate = false;
     private au.com.birrung.tv.signage.playlist.PlaylistManifestStore manifestStore;
     private long lastContentErrorSync = 0;      // debounce for re-download after a playback error
     private long lastReconnectRefresh = 0;      // debounce the on-reconnect content check
@@ -132,6 +138,24 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
     private boolean mqttConnected = false, mqttConnecting = false;
     private String lastMqttMsg = "";
     private long lastMqttTime = 0;
+
+    // ---- Periodic content check ----
+    // MQTT is the fast path, but it cannot be the only one. The client connects with a clean
+    // session, so anything published while the link is down is never queued and is gone for
+    // good; a reconnect restores the subscription without ever asking what was missed. A screen
+    // relying on it alone can sit for half an hour on a schedule the portal has already changed.
+    // This poll puts a ceiling on how stale a screen can get, whatever MQTT does.
+    private static final long CONTENT_POLL_MS = 30_000;
+    /** Collapse bursts: a launch, a reconnect and a poll can otherwise all fire at once. */
+    private static final long MIN_REFRESH_GAP_MS = 3_000;
+    private long lastRefreshAt = 0;
+    private final Handler pollHandler = new Handler(Looper.getMainLooper());
+    private final Runnable pollRunnable = new Runnable() {
+        @Override public void run() {
+            refreshFromServer();
+            pollHandler.postDelayed(this, CONTENT_POLL_MS);
+        }
+    };
 
     // ---- Auto background retry (poor / no internet on first run) ----
     private static final long BASE_RETRY_MS = 15_000;   // first retry after 15s
@@ -294,6 +318,7 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
         showLoading();
         runSync();            // play cached content immediately (offline-first)
         startScheduleTicker();
+        startContentPolling();
         connectMqtt();
         registerNetworkListener();
         // Catches a sign-out that was queued before the app was last killed.
@@ -554,6 +579,17 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
                 Log.e(TAG, report.summary());
                 StorageStatusReporter.report(SignagePlayerActivity.this, sessionId, report);
 
+                // Playlist content is downloaded and would survive a power cut -> tell the
+                // backend, which has no other way of knowing this screen has caught up with an
+                // edit made in the admin panel. Does nothing unless the content set changed.
+                boolean announced = serverAnnouncedUpdate;
+                // Cleared here, not after the report: the report is sent in the background and
+                // may fail. If it does, the server still has the flag raised and the next check
+                // simply sets this again.
+                serverAnnouncedUpdate = false;
+                au.com.birrung.tv.signage.playlist.PlaylistReadyReporter.reportIfReady(
+                        SignagePlayerActivity.this, sessionId, schedule, storage, announced);
+
                 // Files that couldn't be stored locally (storage full) → stream from URL.
                 Set<String> streamNames = new HashSet<>();
                 Map<String, String> streamUrls = new HashMap<>();
@@ -653,6 +689,12 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
         }
     }
 
+    /** Ask the server for the latest schedule on a fixed cadence, independently of MQTT. */
+    private void startContentPolling() {
+        pollHandler.removeCallbacks(pollRunnable);
+        pollHandler.postDelayed(pollRunnable, CONTENT_POLL_MS);
+    }
+
     private void startScheduleTicker() {
         tickHandler.postDelayed(new Runnable() {
             @Override
@@ -685,7 +727,13 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
         mqttHelper.setServerUrl(mqttServer);
         mqttHelper.setTopic("mysign/chat/" + sessionId);
         mqttHelper.connect(new MqttHelper.ConnectionCallback() {
-            @Override public void onConnected() { mqttConnected = true; mqttConnecting = false; }
+            @Override public void onConnected() {
+                mqttConnected = true; mqttConnecting = false;
+                // Nothing was queued while the link was down, so the only way to find out what
+                // changed in the meantime is to ask. This is the gap that left a screen showing
+                // "no content" after the portal had already been corrected.
+                refreshFromServer();
+            }
             @Override public void onDisconnected() { mqttConnected = false; mqttConnecting = false; }
             @Override public void onError(Throwable e) { mqttConnected = false; mqttConnecting = false; }
         });
@@ -700,13 +748,24 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
         if (au.com.birrung.tv.signage.playlist.ContentUpdate.announcedIn(message)) {
             Log.e(TAG, "MQTT reports updated playlist content");
             forcePlaylistRefresh = true;
+            serverAnnouncedUpdate = true;
         }
-        runOnUiThread(this::refreshFromServer);
+        runOnUiThread(() -> refreshFromServer(true));
     }
 
     /** Fetch the latest schedule from the server; if content changed, re-sync (download + switch). */
-    private void refreshFromServer() {
+    private void refreshFromServer() { refreshFromServer(false); }
+
+    /**
+     * @param immediate true for an MQTT announcement. It is the one signal that carries
+     *                  "content_updated", and a playlist edit leaves the schedule byte-identical,
+     *                  so it must never be collapsed into a neighbouring poll.
+     */
+    private void refreshFromServer(boolean immediate) {
         if (!helperClass.checkInternetConnection(this)) return;
+        long now = System.currentTimeMillis();
+        if (!immediate && now - lastRefreshAt < MIN_REFRESH_GAP_MS) return;
+        lastRefreshAt = now;
         String time = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date());
         dataSync.MQTTAPicall(sessionId, time, "", 0, 0, (status, mqttUrl) -> {
             if ("1".equals(status)) {
@@ -715,10 +774,22 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
                 if (prefs.getBoolean("content_updated", false)) {
                     Log.e(TAG, "Server reports updated playlist content");
                     forcePlaylistRefresh = true;
+                    serverAnnouncedUpdate = true;
                     prefs.edit().putBoolean("content_updated", false).apply();
                 }
+                String previous = lastScheduleJson;
                 loadScheduleFromPrefs();
-                runSync();
+                // A check that finds nothing new has to stay cheap, because it now runs every
+                // 30 seconds on every screen: a full sync would re-scan storage and re-report
+                // status each time. Sync when the schedule actually moved, when the server
+                // announced a playlist edit (which leaves the schedule unchanged), or when
+                // files are still missing. Otherwise the one-second ticker already keeps the
+                // right session on screen.
+                boolean scheduleMoved = !lastScheduleJson.equals(previous);
+                if (scheduleMoved || forcePlaylistRefresh || hasOutstanding) {
+                    if (scheduleMoved) Log.e(TAG, "Schedule changed on the server -> re-syncing");
+                    runSync();
+                }
             }
         });
     }
@@ -870,6 +941,7 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
     protected void onDestroy() {
         super.onDestroy();
         tickHandler.removeCallbacksAndMessages(null);
+        pollHandler.removeCallbacks(pollRunnable);
         retryHandler.removeCallbacks(retryRunnable);
         dotHandler.removeCallbacksAndMessages(null);
         if (loadingBarAnim != null) { loadingBarAnim.cancel(); loadingBarAnim = null; }

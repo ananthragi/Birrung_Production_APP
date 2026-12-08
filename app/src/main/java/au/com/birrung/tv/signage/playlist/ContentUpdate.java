@@ -1,5 +1,6 @@
 package au.com.birrung.tv.signage.playlist;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
@@ -44,9 +45,36 @@ public final class ContentUpdate {
         try {
             String t = json == null ? "" : json.trim();
             if (!t.startsWith("{")) return false;
-            return means(new JSONObject(t).optString("content_updated", "0"));
+            return announcedInSchedule(new JSONObject(t));
         } catch (Throwable ignored) {
             return false;
         }
+    }
+
+    /**
+     * Whether a schedule response announces updated content, wherever the flag is carried.
+     *
+     * <p>The backend puts "content_updated" on each session inside "data", not on the response
+     * itself. Reading only the root therefore found nothing and silently answered "no" to every
+     * announcement the server made -- which is the whole mechanism for noticing a playlist edit,
+     * since editing a playlist leaves its URL, and so the schedule, byte-for-byte identical.
+     *
+     * <p>Checks the root as well, so that a backend which later moves the flag up a level, or an
+     * MQTT payload that carries it bare, both keep working without another change here.
+     */
+    public static boolean announcedInSchedule(JSONObject root) {
+        if (root == null) return false;
+        if (means(root.optString("content_updated", "0"))) return true;
+        return anyItemAnnounces(root.optJSONArray("data"))
+                || anyItemAnnounces(root.optJSONArray("futured_sessions"));
+    }
+
+    private static boolean anyItemAnnounces(JSONArray arr) {
+        if (arr == null) return false;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o != null && means(o.optString("content_updated", "0"))) return true;
+        }
+        return false;
     }
 }

@@ -410,8 +410,8 @@ public class ApiDataSync {
                 // saying so, and it is the only reliable signal for an added, removed,
                 // reordered or retimed item. Read leniently: 1 and "1" both mean yes.
                 editor1.putBoolean("content_updated",
-                        au.com.birrung.tv.signage.playlist.ContentUpdate.means(
-                                jsonObject.optString("content_updated", "0")));
+                        au.com.birrung.tv.signage.playlist.ContentUpdate
+                                .announcedInSchedule(jsonObject));
 
                 // The admin panel advertises the current build here. Returns immediately; the
                 // download runs in the background and never holds up the schedule.
