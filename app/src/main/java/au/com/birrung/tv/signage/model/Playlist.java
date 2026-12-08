@@ -8,6 +8,7 @@ import java.util.Calendar;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * A playlist assigned to a screen for a time window.
@@ -24,13 +25,34 @@ public class Playlist {
     public final List<MediaFile> files;
 
     /**
-     * Calendar window for a special ("futured") session, as "yyyy-MM-dd"; empty for an ordinary
-     * session. A special session replaces the normal schedule on the days it covers -- a
-     * Christmas message on 25 December -- and once the day is over the regular sessions resume
-     * on their own, with nothing to switch back.
+     * Calendar window for this session, as "yyyy-MM-dd"; empty on both ends when the session
+     * runs every day.
+     *
+     * <p>The backend now sends these on ORDINARY sessions as well as on futured ones. The rule
+     * is the same either way: with a range, the session exists only on those dates and only
+     * between its startTime and endTime; without one, it runs between those times every day.
      */
     public final String fromDate;
     public final String toDate;
+
+    /**
+     * Whether this session came from the "futured_sessions" array rather than from "data".
+     *
+     * <p>Deliberately NOT inferred from the dates. Ordinary sessions carry date ranges too now,
+     * and the two mean different things: a dated ordinary session is just a session that is
+     * absent outside its dates, whereas a futured session REPLACES the day's normal programme
+     * while it is on -- a Christmas message that must beat the usual lunch session. Deriving
+     * this from the dates would silently promote every dated ordinary session above the
+     * schedule it was meant to sit inside.
+     */
+    public final boolean futured;
+
+    /**
+     * The "/play/..." URL this session was expanded from, or empty when its file came straight
+     * from the schedule. Used to report to the backend once a playlist's items are all held
+     * locally, which is a statement about playlist-backed content specifically.
+     */
+    public final String playlistUrl;
 
     public Playlist(String id, String name, String version, boolean isDefault,
                     String startTime, String endTime, List<MediaFile> files) {
@@ -40,6 +62,12 @@ public class Playlist {
     public Playlist(String id, String name, String version, boolean isDefault,
                     String startTime, String endTime, List<MediaFile> files,
                     String fromDate, String toDate) {
+        this(id, name, version, isDefault, startTime, endTime, files, fromDate, toDate, false, "");
+    }
+
+    public Playlist(String id, String name, String version, boolean isDefault,
+                    String startTime, String endTime, List<MediaFile> files,
+                    String fromDate, String toDate, boolean futured, String playlistUrl) {
         this.id = id == null ? "" : id;
         this.name = name == null ? "" : name;
         this.version = version == null ? "" : version;
@@ -49,35 +77,102 @@ public class Playlist {
         this.files = files;
         this.fromDate = fromDate == null ? "" : fromDate.trim();
         this.toDate = toDate == null ? "" : toDate.trim();
+        this.futured = futured;
+        this.playlistUrl = playlistUrl == null ? "" : playlistUrl.trim();
     }
 
-    /** A special session, i.e. one pinned to particular calendar dates. */
-    public boolean isSpecial() {
+    /** A session pinned to particular calendar dates, rather than one that runs every day. */
+    public boolean hasDateRange() {
         return !fromDate.isEmpty() || !toDate.isEmpty();
     }
+
+    /** A special session from "futured_sessions", which outranks the day's normal programme. */
+    public boolean isFutured() { return futured; }
+
+    /** A session whose items came from a backend playlist URL. */
+    public boolean isPlaylistBacked() { return !playlistUrl.isEmpty(); }
 
     /**
      * Whether this session applies on the given "yyyy-MM-dd" date.
      *
-     * <p>Ordinary sessions apply every day. Special sessions apply only inside their date range,
-     * inclusive at both ends -- the sample payload uses the same value for fromDate and toDate
-     * to mean a single day.
+     * <p>Sessions with no date range apply every day. Dated sessions apply only inside their
+     * range, inclusive at both ends -- the payload uses the same value for fromDate and toDate
+     * to mean a single day, and sends a one-sided range when only one end is set.
      *
      * <p>ISO dates sort lexicographically, so plain string comparison is a correct range test
      * and avoids parsing (and the timezone traps that come with it).
      */
     public boolean appliesOn(String today) {
-        if (!isSpecial()) return true;
-        if (today == null || today.isEmpty()) return false;
+        if (!hasDateRange()) return true;
+        return inRange(today);
+    }
+
+    private boolean inRange(String date) {
+        if (date == null || date.isEmpty()) return false;
         String from = fromDate.isEmpty() ? toDate : fromDate;
         String to = toDate.isEmpty() ? fromDate : toDate;
-        return today.compareTo(from) >= 0 && today.compareTo(to) <= 0;
+        return date.compareTo(from) >= 0 && date.compareTo(to) <= 0;
+    }
+
+    /**
+     * Whether this session is on right now, taking its date range into account.
+     *
+     * <p>A window that runs past midnight belongs to the day it STARTED on. The schedule in use
+     * has a session running 14:46 to 02:46:59 across all of December: at 01:00 the screen is
+     * still inside the session that began the previous evening, so it is yesterday's date that
+     * has to be inside the range. Testing today's date instead would cut that session dead at
+     * midnight on the range's last night.
+     *
+     * @param today     "yyyy-MM-dd" for the current day
+     * @param yesterday "yyyy-MM-dd" for the day before
+     * @param now       seconds since midnight
+     */
+    public boolean appliesNow(String today, String yesterday, int now) {
+        if (!isActiveAt(now)) return false;
+        if (!hasDateRange()) return true;
+        if (crossesMidnight() && now <= toSeconds(endTime)) return inRange(yesterday);
+        return inRange(today);
+    }
+
+    /** A slot whose end time is earlier in the day than its start, so it runs past midnight. */
+    public boolean crossesMidnight() {
+        if (isFullDay()) return false;
+        int s = toSeconds(startTime);
+        int e = toSeconds(endTime);
+        return s >= 0 && e >= 0 && s > e;
     }
 
     /** Today on the device, as "yyyy-MM-dd" -- the same clock the session times use. */
     public static String today() {
         Calendar c = Calendar.getInstance();
-        return String.format(java.util.Locale.US, "%04d-%02d-%02d",
+        return format(c);
+    }
+
+    /** Yesterday on the device, as "yyyy-MM-dd". */
+    public static String yesterday() {
+        Calendar c = Calendar.getInstance();
+        c.add(Calendar.DAY_OF_MONTH, -1);
+        return format(c);
+    }
+
+    /** The calendar day before the given "yyyy-MM-dd", or "" if it cannot be read. */
+    public static String dayBefore(String isoDate) {
+        try {
+            String[] p = isoDate.split("-");
+            Calendar c = Calendar.getInstance();
+            c.clear();
+            c.set(Integer.parseInt(p[0].trim()),
+                  Integer.parseInt(p[1].trim()) - 1,
+                  Integer.parseInt(p[2].trim()));
+            c.add(Calendar.DAY_OF_MONTH, -1);
+            return format(c);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static String format(Calendar c) {
+        return String.format(Locale.US, "%04d-%02d-%02d",
                 c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH));
     }
 

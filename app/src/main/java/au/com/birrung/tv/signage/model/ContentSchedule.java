@@ -35,7 +35,7 @@ public class ContentSchedule {
      * Order: active timed session → active full-day slot → explicit default → first → null.
      */
     public Playlist getActivePlaylist() {
-        return getActivePlaylistAt(Playlist.nowSeconds(), Playlist.today());
+        return getActivePlaylistAt(Playlist.nowSeconds(), Playlist.today(), Playlist.yesterday());
     }
 
     /**
@@ -45,31 +45,62 @@ public class ContentSchedule {
      * @param today "yyyy-MM-dd"
      */
     public Playlist getActivePlaylistAt(int now, String today) {
-        Playlist activeSpecial = null;   // a special (dated) session active right now
-        Playlist activeSpecific = null;  // a timed session active right now
-        Playlist activeFullDay = null;   // a full-day / "forever" slot active right now
+        return getActivePlaylistAt(now, today, Playlist.dayBefore(today));
+    }
+
+    /**
+     * Selection at a stated moment, with the previous day supplied so that a session running
+     * past midnight is judged against the date it started on.
+     *
+     * <p>Order, most specific first:
+     * <ol>
+     *   <li>a futured session -- it replaces the day's normal programme while it is on;</li>
+     *   <li>a dated timed session;</li>
+     *   <li>an undated timed session;</li>
+     *   <li>a dated full-day session;</li>
+     *   <li>an undated full-day ("forever") session;</li>
+     *   <li>an explicit default, if the backend marks one.</li>
+     * </ol>
+     *
+     * <p>The timed-beats-full-day rule is what makes sessions actually switch instead of the
+     * forever slot always winning, and it is unchanged. Dates add a second axis underneath it:
+     * between two sessions that are otherwise equally specific, the one confined to particular
+     * dates was configured for today deliberately, so it wins.
+     */
+    public Playlist getActivePlaylistAt(int now, String today, String yesterday) {
+        Playlist futured = null;         // a futured session, active right now
+        Playlist datedTimed = null;      // a timed session confined to dates
+        Playlist undatedTimed = null;    // a timed session that runs every day
+        Playlist datedFullDay = null;    // an all-day session confined to dates
+        Playlist undatedFullDay = null;  // an all-day session that runs every day
         Playlist def = null;             // an explicit default, if the backend marks one
 
         for (Playlist p : playlists) {
             if (p.isDefault) { if (def == null) def = p; continue; }
-            // A special session only exists on its own dates; on every other day it is invisible
-            // and the regular schedule runs untouched.
-            if (!p.appliesOn(today)) continue;
-            if (!p.isActiveAt(now)) continue;
-            if (p.isSpecial()) { if (activeSpecial == null) activeSpecial = p; }
-            else if (p.isFullDay()) { if (activeFullDay == null) activeFullDay = p; }
-            else if (activeSpecific == null) activeSpecific = p;
+            // A dated session only exists on its own dates; on every other day it is invisible
+            // and the rest of the schedule runs untouched.
+            if (!p.appliesNow(today, yesterday, now)) continue;
+
+            if (p.isFutured()) {
+                if (futured == null) futured = p;
+            } else if (p.isFullDay()) {
+                if (p.hasDateRange()) { if (datedFullDay == null) datedFullDay = p; }
+                else if (undatedFullDay == null) undatedFullDay = p;
+            } else {
+                if (p.hasDateRange()) { if (datedTimed == null) datedTimed = p; }
+                else if (undatedTimed == null) undatedTimed = p;
+            }
         }
 
-        // A special session outranks everything, including a timed one: a screen told to show a
-        // Christmas message on 25 December must show it instead of that day's usual sessions.
-        // Outside the special session's own hours nothing is held back, so once the window ends
+        // Outside a futured session's own hours nothing is held back, so once its window ends
         // the regular sessions resume by themselves with no switch-back step.
-        if (activeSpecial != null) return activeSpecial;
-        if (activeSpecific != null) return activeSpecific;
-        if (activeFullDay != null) return activeFullDay;
+        if (futured != null) return futured;
+        if (datedTimed != null) return datedTimed;
+        if (undatedTimed != null) return undatedTimed;
+        if (datedFullDay != null) return datedFullDay;
+        if (undatedFullDay != null) return undatedFullDay;
         if (def != null) return def;
-        // Outside every configured session (and no full-day/default) → nothing should play.
+        // Outside every configured session (and no full-day/default) -> nothing should play.
         // The caller shows the "No content configured at this time" screen.
         return null;
     }
@@ -77,6 +108,21 @@ public class ContentSchedule {
     /** True when the schedule has content but NONE is scheduled for the current time. */
     public boolean isOutsideSession() {
         return !playlists.isEmpty() && getActivePlaylist() == null;
+    }
+
+    /**
+     * Every media item that came from a backend playlist URL.
+     *
+     * <p>The screen tells the backend when playlist content is fully downloaded, so this is the
+     * set that question is about. Items written directly into the schedule are covered by the
+     * ordinary storage report instead.
+     */
+    public List<MediaFile> playlistBackedFiles() {
+        List<MediaFile> out = new ArrayList<>();
+        for (Playlist p : playlists) {
+            if (p.isPlaylistBacked()) out.addAll(p.files);
+        }
+        return out;
     }
 
     public List<MediaFile> allFiles() {
@@ -132,17 +178,17 @@ public class ContentSchedule {
                     }
                 } else {
                     JSONArray data = root.optJSONArray("data");
-                    if (data != null) playlists.addAll(adaptLegacySlots(data, store, "slot"));
+                    if (data != null) playlists.addAll(adaptLegacySlots(data, store, "slot", false));
                 }
 
                 // Special one-off sessions pinned to calendar dates. They are ordinary playlists
                 // carrying a date range, so everything downstream -- downloading, validating,
                 // offline fallback -- treats them like any other session with no special casing.
                 JSONArray special = root.optJSONArray("futured_sessions");
-                if (special != null) playlists.addAll(adaptLegacySlots(special, store, "special"));
+                if (special != null) playlists.addAll(adaptLegacySlots(special, store, "special", true));
             } else if (trimmed.startsWith("[")) {
                 // Legacy contract: [ { type, url, startTime, endTime }, ... ]
-                playlists.addAll(adaptLegacySlots(new JSONArray(trimmed), store, "slot"));
+                playlists.addAll(adaptLegacySlots(new JSONArray(trimmed), store, "slot", false));
             }
         } catch (Exception e) {
             e.printStackTrace();
@@ -155,7 +201,8 @@ public class ContentSchedule {
     private static List<Playlist> adaptLegacySlots(
             JSONArray data,
             au.com.birrung.tv.signage.playlist.PlaylistManifest.Source store,
-            String idPrefix) {
+            String idPrefix,
+            boolean futured) {
         List<Playlist> out = new ArrayList<>();
         for (int i = 0; i < data.length(); i++) {
             JSONObject s = data.optJSONObject(i);
@@ -180,7 +227,7 @@ public class ContentSchedule {
                         slotId, slotId, "", false,
                         s.optString("startTime", "00:00"),
                         s.optString("endTime", "24:00"),
-                        items, fromDate, toDate));
+                        items, fromDate, toDate, futured, s.optString("url", "")));
                 continue;
             }
 
@@ -200,7 +247,7 @@ public class ContentSchedule {
                         slotId, slotId, "", false,
                         s.optString("startTime", "00:00"),
                         s.optString("endTime", "24:00"),
-                        slides, fromDate, toDate));
+                        slides, fromDate, toDate, futured, ""));
                 continue;
             }
 
@@ -224,7 +271,7 @@ public class ContentSchedule {
                     slotId, slotId, "", false,
                     s.optString("startTime", "00:00"),
                     s.optString("endTime", "24:00"),
-                    files, fromDate, toDate));
+                    files, fromDate, toDate, futured, ""));
         }
         return out;
     }

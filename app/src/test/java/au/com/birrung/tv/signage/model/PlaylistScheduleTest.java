@@ -49,6 +49,30 @@ public class PlaylistScheduleTest {
             + "\"type\":\"url\",\"url\":\"" + PLAY_URL + "\",\"fileSize\":\"0\",\"pptData\":\"\"}"
             + "]}";
 
+
+    /**
+     * The shape the sandbox now returns: an ordinary session with empty dates that runs every
+     * day, and a second ordinary session confined to December whose window runs past midnight.
+     */
+    private static final String DATED_AND_UNDATED =
+            "{\"data\":["
+            + "{\"fromDate\":\"\",\"toDate\":\"\",\"startTime\":\"14:41\",\"endTime\":\"14:45:59\","
+            + "\"type\":\"image\",\"url\":\"https://sandbox.birrung.com.au/uploads/screens/everyday.mp4\",\"fileSize\":\"1\",\"pptData\":\"\"},"
+            + "{\"fromDate\":\"2026-12-01\",\"toDate\":\"2026-12-31\",\"startTime\":\"14:46\",\"endTime\":\"02:46:59\","
+            + "\"type\":\"image\",\"url\":\"https://sandbox.birrung.com.au/uploads/screens/december.mp4\",\"fileSize\":\"1\",\"pptData\":\"\"}"
+            + "]}";
+
+    /** An all-day session every day, plus a timed session that only exists in a date window. */
+    private static final String OVERLAPPING_DATED =
+            "{\"data\":["
+            + "{\"fromDate\":\"\",\"toDate\":\"\",\"startTime\":\"00:00\",\"endTime\":\"23:59:59\","
+            + "\"type\":\"image\",\"url\":\"https://sandbox.birrung.com.au/uploads/screens/forever.jpg\",\"fileSize\":\"1\",\"pptData\":\"\"},"
+            + "{\"fromDate\":\"\",\"toDate\":\"\",\"startTime\":\"09:00\",\"endTime\":\"17:00\","
+            + "\"type\":\"image\",\"url\":\"https://sandbox.birrung.com.au/uploads/screens/daily.jpg\",\"fileSize\":\"1\",\"pptData\":\"\"},"
+            + "{\"fromDate\":\"2026-12-10\",\"toDate\":\"2026-12-12\",\"startTime\":\"09:00\",\"endTime\":\"17:00\","
+            + "\"type\":\"image\",\"url\":\"https://sandbox.birrung.com.au/uploads/screens/promo.jpg\",\"fileSize\":\"1\",\"pptData\":\"\"}"
+            + "]}";
+
     /** An in-memory stand-in for the on-device manifest cache. */
     private static class FakeSource implements PlaylistManifest.Source {
         final Map<String, String> bodies = new HashMap<>();
@@ -287,7 +311,7 @@ public class PlaylistScheduleTest {
         ContentSchedule s = ContentSchedule.parse(FOREVER_PLUS_SPECIAL, "c", "m", sourceWithManifest());
         Playlist p = s.getActivePlaylistAt(at(12, 0), "2026-12-02");
         assertNotNull(p);
-        assertTrue(!p.isSpecial());        // the ordinary all-day session runs
+        assertTrue(!p.isFutured());        // the ordinary all-day session runs
     }
 
     @Test
@@ -295,7 +319,7 @@ public class PlaylistScheduleTest {
         ContentSchedule s = ContentSchedule.parse(FOREVER_PLUS_SPECIAL, "c", "m", sourceWithManifest());
         Playlist p = s.getActivePlaylistAt(at(12, 0), "2026-12-25");
         assertNotNull(p);
-        assertTrue(p.isSpecial());
+        assertTrue(p.isFutured());
         assertEquals(1, p.files.size());   // a single direct image, not a playlist
     }
 
@@ -304,7 +328,7 @@ public class PlaylistScheduleTest {
         ContentSchedule s = ContentSchedule.parse(FOREVER_PLUS_SPECIAL, "c", "m", sourceWithManifest());
         Playlist p = s.getActivePlaylistAt(at(9, 0), "2026-12-26");
         assertNotNull(p);
-        assertTrue(!p.isSpecial());
+        assertTrue(!p.isFutured());
     }
 
     @Test
@@ -313,7 +337,7 @@ public class PlaylistScheduleTest {
         ContentSchedule s = ContentSchedule.parse(FOREVER_PLUS_SPECIAL, "c", "m", sourceWithManifest());
         Playlist p = s.getActivePlaylistAt(at(18, 0), "2026-12-31");
         assertNotNull(p);
-        assertTrue(p.isSpecial());
+        assertTrue(p.isFutured());
         assertEquals(3, p.files.size());
     }
 
@@ -357,5 +381,191 @@ public class PlaylistScheduleTest {
         ContentSchedule s = ContentSchedule.parse(legacy, "c", "m", sourceWithManifest());
         assertEquals(1, s.playlists.size());
         assertEquals("[]", ContentSchedule.storedDataArray("")); // nothing stored yet
+    }
+
+    // ------------------------------------------------- dates on ORDINARY sessions
+
+    @Test
+    public void anUndatedSessionRunsOnEveryDay() {
+        ContentSchedule s = ContentSchedule.parse(DATED_AND_UNDATED, "c", "m", sourceWithManifest());
+        for (String day : new String[]{"2026-11-30", "2026-12-15", "2027-03-04"}) {
+            Playlist p = s.getActivePlaylistAt(at(14, 43), day);
+            assertNotNull("empty dates must mean every day: " + day, p);
+            assertEquals("", p.fromDate);
+        }
+    }
+
+    @Test
+    public void aDatedSessionOnlyRunsInsideItsDates() {
+        ContentSchedule s = ContentSchedule.parse(DATED_AND_UNDATED, "c", "m", sourceWithManifest());
+        assertNotNull(s.getActivePlaylistAt(at(15, 0), "2026-12-15"));
+        assertNull("before the range", s.getActivePlaylistAt(at(15, 0), "2026-11-30"));
+        assertNull("after the range", s.getActivePlaylistAt(at(15, 0), "2027-01-02"));
+    }
+
+    @Test
+    public void aDatedSessionStillObeysItsStartAndEndTime() {
+        // Being inside the date range is not on its own enough to play.
+        ContentSchedule s = ContentSchedule.parse(DATED_AND_UNDATED, "c", "m", sourceWithManifest());
+        assertNull("inside the dates but outside every window",
+                s.getActivePlaylistAt(at(10, 0), "2026-12-15"));
+    }
+
+    @Test
+    public void theTwoSessionsHandOverAtTheirBoundary() {
+        ContentSchedule s = ContentSchedule.parse(DATED_AND_UNDATED, "c", "m", sourceWithManifest());
+        Playlist before = s.getActivePlaylistAt(at(14, 43), "2026-12-15");
+        Playlist after = s.getActivePlaylistAt(at(14, 47), "2026-12-15");
+        assertNotNull(before);
+        assertNotNull(after);
+        assertTrue("the dated session takes over at 14:46", before.id != after.id);
+    }
+
+    // ------------------------------------------------- a window that runs past midnight
+
+    @Test
+    public void aSessionRunningPastMidnightIsJudgedOnTheDayItStarted() {
+        // 14:46 -> 02:46:59, dated for December. At 01:00 on 16 Dec the screen is still inside
+        // the session that began on the evening of the 15th.
+        ContentSchedule s = ContentSchedule.parse(DATED_AND_UNDATED, "c", "m", sourceWithManifest());
+        assertNotNull(s.getActivePlaylistAt(at(20, 0), "2026-12-15"));
+        assertNotNull("the small hours belong to the previous evening",
+                s.getActivePlaylistAt(at(1, 0), "2026-12-16"));
+    }
+
+    @Test
+    public void theLastNightOfARangeIsNotCutOffAtMidnight() {
+        // The range ends on 31 Dec, so the session that starts that evening must play through
+        // to 02:46 on 1 January rather than stopping dead at midnight.
+        ContentSchedule s = ContentSchedule.parse(DATED_AND_UNDATED, "c", "m", sourceWithManifest());
+        assertNotNull(s.getActivePlaylistAt(at(1, 0), "2027-01-01"));
+        assertNull("but the new day's own window is outside the range",
+                s.getActivePlaylistAt(at(20, 0), "2027-01-01"));
+    }
+
+    @Test
+    public void theMorningBeforeARangeStartsStaysEmpty() {
+        // 01:00 on 1 Dec belongs to 30 Nov, which is outside the range.
+        ContentSchedule s = ContentSchedule.parse(DATED_AND_UNDATED, "c", "m", sourceWithManifest());
+        assertNull(s.getActivePlaylistAt(at(1, 0), "2026-12-01"));
+    }
+
+    @Test
+    public void dayBeforeHandlesMonthAndYearBoundaries() {
+        assertEquals("2026-11-30", Playlist.dayBefore("2026-12-01"));
+        assertEquals("2026-12-31", Playlist.dayBefore("2027-01-01"));
+        assertEquals("2028-02-29", Playlist.dayBefore("2028-03-01"));   // leap year
+        assertEquals("", Playlist.dayBefore("nonsense"));
+    }
+
+    // ------------------------------------------------- precedence
+
+    @Test
+    public void aDatedSessionBeatsAnUndatedOneCoveringTheSameHours() {
+        ContentSchedule s = ContentSchedule.parse(OVERLAPPING_DATED, "c", "m", sourceWithManifest());
+        Playlist p = s.getActivePlaylistAt(at(12, 0), "2026-12-11");
+        assertNotNull(p);
+        assertTrue("the session configured for these dates is the specific one", p.hasDateRange());
+    }
+
+    @Test
+    public void theUndatedSessionReturnsOnceTheDatedOneHasPassed() {
+        ContentSchedule s = ContentSchedule.parse(OVERLAPPING_DATED, "c", "m", sourceWithManifest());
+        Playlist p = s.getActivePlaylistAt(at(12, 0), "2026-12-20");
+        assertNotNull(p);
+        assertTrue("nothing has to be switched back", !p.hasDateRange());
+        assertTrue("and it is still the timed session, not the all-day one", !p.isFullDay());
+    }
+
+    @Test
+    public void aTimedSessionStillBeatsTheAllDaySessionOutsideAnyDateRange() {
+        // The pre-existing rule must survive the new date axis.
+        ContentSchedule s = ContentSchedule.parse(OVERLAPPING_DATED, "c", "m", sourceWithManifest());
+        assertTrue(!s.getActivePlaylistAt(at(12, 0), "2026-12-20").isFullDay());
+        assertTrue(s.getActivePlaylistAt(at(20, 0), "2026-12-20").isFullDay());
+    }
+
+    @Test
+    public void aDatedOrdinarySessionIsNotTreatedAsAFuturedOne() {
+        // Dates alone must not promote a session above the schedule it sits inside: only the
+        // futured_sessions array does that.
+        ContentSchedule s = ContentSchedule.parse(DATED_AND_UNDATED, "c", "m", sourceWithManifest());
+        for (Playlist p : s.playlists) {
+            assertTrue("no ordinary session is futured", !p.isFutured());
+        }
+        assertTrue(s.playlists.get(1).hasDateRange());
+    }
+
+    @Test
+    public void aFuturedSessionStillOutranksADatedOrdinaryOne() {
+        ContentSchedule s = ContentSchedule.parse(FOREVER_PLUS_SPECIAL, "c", "m", sourceWithManifest());
+        Playlist p = s.getActivePlaylistAt(at(12, 0), "2026-12-25");
+        assertNotNull(p);
+        assertTrue(p.isFutured());
+    }
+
+    // ------------------------------------------------- which files a report covers
+
+    @Test
+    public void onlyPlaylistBackedItemsCountAsPlaylistContent() {
+        ContentSchedule s = ContentSchedule.parse(FOREVER_PLUS_SPECIAL, "c", "m", sourceWithManifest());
+        // The direct 25 Dec image is content too, but it did not come from a playlist URL.
+        assertTrue(s.allFiles().size() > s.playlistBackedFiles().size());
+        assertTrue(!s.playlistBackedFiles().isEmpty());
+        for (MediaFile f : s.playlistBackedFiles()) {
+            assertTrue("a playlist item carries its own real URL",
+                    !PlaylistManifest.isPlaylistUrl(f.url));
+        }
+    }
+
+    @Test
+    public void aScheduleWithNoPlaylistsHasNothingToReport() {
+        ContentSchedule s = ContentSchedule.parse(DATED_AND_UNDATED, "c", "m", sourceWithManifest());
+        assertTrue(s.playlistBackedFiles().isEmpty());
+    }
+
+    // ------------------------------------------------- where content_updated actually lives
+
+    @Test
+    public void theFlagIsFoundOnTheSessionsNotJustTheRoot() throws Exception {
+        // The backend puts content_updated on each entry inside "data". Reading only the root
+        // answered "no" to every announcement it ever made.
+        String body = "{\"success\":\"ok\",\"status\":1,\"data\":["
+                + "{\"startTime\":\"06:00\",\"endTime\":\"11:00:59\",\"content_updated\":\"0\"},"
+                + "{\"startTime\":\"11:01\",\"endTime\":\"14:10:59\",\"content_updated\":\"1\"}"
+                + "]}";
+        assertTrue(au.com.birrung.tv.signage.playlist.ContentUpdate.announcedIn(body));
+        assertTrue(au.com.birrung.tv.signage.playlist.ContentUpdate
+                .announcedInSchedule(new org.json.JSONObject(body)));
+    }
+
+    @Test
+    public void aFuturedSessionCanAnnounceAnUpdateToo() throws Exception {
+        String body = "{\"data\":[{\"content_updated\":\"0\"}],"
+                + "\"futured_sessions\":[{\"content_updated\":\"1\"}]}";
+        assertTrue(au.com.birrung.tv.signage.playlist.ContentUpdate.announcedIn(body));
+    }
+
+    @Test
+    public void everySessionSayingNoMeansNo() throws Exception {
+        String body = "{\"status\":1,\"data\":["
+                + "{\"content_updated\":\"0\"},{\"content_updated\":\"0\"}],"
+                + "\"futured_sessions\":[]}";
+        assertFalse(au.com.birrung.tv.signage.playlist.ContentUpdate.announcedIn(body));
+        assertFalse(au.com.birrung.tv.signage.playlist.ContentUpdate
+                .announcedInSchedule(new org.json.JSONObject(body)));
+    }
+
+    @Test
+    public void aRootLevelFlagStillWorksIfTheBackendEverMovesIt() throws Exception {
+        assertTrue(au.com.birrung.tv.signage.playlist.ContentUpdate
+                .announcedIn("{\"content_updated\":\"1\",\"data\":[{\"content_updated\":\"0\"}]}"));
+    }
+
+    @Test
+    public void aScheduleWithNoFlagAnywhereAnnouncesNothing() throws Exception {
+        String body = "{\"status\":1,\"data\":[{\"startTime\":\"06:00\",\"endTime\":\"11:00:59\"}]}";
+        assertFalse(au.com.birrung.tv.signage.playlist.ContentUpdate.announcedIn(body));
+        assertFalse(au.com.birrung.tv.signage.playlist.ContentUpdate.announcedInSchedule(null));
     }
 }
