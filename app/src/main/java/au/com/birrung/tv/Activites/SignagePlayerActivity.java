@@ -800,8 +800,23 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
                 handleActivationRevoked(mqttUrl);
                 return;
             }
+            if (au.com.birrung.tv.signage.status.EmptySchedule.STATUS_NO_CONTENT.equals(status)) {
+                // The screen is signed in and healthy, it just has nothing scheduled. Drop
+                // whatever was playing and show the "no content configured" screen. Polling and
+                // MQTT carry on untouched, so the moment the operator adds content the next
+                // refresh picks it up -- which is the whole point of not signing out here.
+                Log.e(TAG, "Server reports no content for this screen (" + mqttUrl + ")");
+                loadScheduleFromPrefs();
+                applyActivePlaylist();
+                return;
+            }
             if ("1".equals(status)) {
                 mqttServer = prefs.getString("mqttServer", mqttServer);
+                // A screen activated while it had no content was given no MQTT URL to connect
+                // to, so it has been running on the 30-second poll alone. The first reply that
+                // carries real content carries the URL with it: connect now so realtime
+                // updates work from here on. A no-op when already connected.
+                connectMqtt();
                 // The refresh response carries the same announcement the MQTT payload may have.
                 if (prefs.getBoolean("content_updated", false)) {
                     Log.e(TAG, "Server reports updated playlist content");

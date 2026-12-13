@@ -268,6 +268,37 @@ public class ApiDataSync {
 
                     carteResponse.apiStatus("1", offLine);
 
+                } else if (au.com.birrung.tv.signage.status.EmptySchedule.announcedIn(jsonObject)) {
+                    // {"error":"No Play Found"} -- a real screen with a good activation code
+                    // that simply has no sessions yet. This is a successful sign-in: the screen
+                    // belongs to the operator from now on and shows "no content configured"
+                    // until they add some, which the 30-second poll picks up by itself.
+                    //
+                    // Safe to treat as success because this endpoint does distinguish the two
+                    // cases: an unknown code answers "Incorrect activation code" instead, which
+                    // falls through to the error branch below and keeps the user on the login
+                    // page. (The refresh endpoint does NOT draw that distinction -- see
+                    // MqttCallCompleteListener -- which is why only login may act on it.)
+                    Log.e("Logindetails", "Signed in with no content configured: "
+                            + au.com.birrung.tv.signage.status.EmptySchedule.reason(jsonObject));
+
+                    SharedPreferences.Editor editor = userdata.edit();
+                    editor.putString("sessionId", userid);
+                    // The reply carries neither "offLine" nor "MQTT_URL". Record the screen as
+                    // offline-capable so it lands on the player (which owns the "no content"
+                    // screen) rather than the local file browser, and leave any MQTT URL a
+                    // previous session stored alone -- the first refresh that returns real
+                    // content brings the current one with it.
+                    editor.putString("offline", "1");
+                    // An empty schedule, stored in the ordinary shape, so a restart before any
+                    // content exists shows the same screen rather than replaying what this
+                    // screen happened to hold last time.
+                    editor.putString("schedule_json",
+                            au.com.birrung.tv.signage.model.ContentSchedule.bundle("[]", null));
+                    editor.apply();
+
+                    carteResponse.apiStatus("1", "1");
+
                 } else {
                     // e.g. DUPLICATE_LOGIN → pass the server's message straight to the UI.
                     String message = jsonObject.optString("message",
@@ -390,6 +421,32 @@ public class ApiDataSync {
                     carteResponse.apiStatus(
                             au.com.birrung.tv.signage.status.ActivationCheck.STATUS_REVOKED,
                             reason);
+                    return;
+                }
+
+                // {"error":"No Play Found"} -- the screen is fine, it just has nothing
+                // scheduled. Checked before "status" for the same reason as the revocation
+                // above: that key is absent from this reply, so reading it throws and the
+                // catch below swallows the whole response. That is why a screen whose content
+                // was removed in the portal carried on playing it.
+                if (au.com.birrung.tv.signage.status.EmptySchedule.announcedIn(jsonObject)) {
+                    String why = au.com.birrung.tv.signage.status.EmptySchedule.reason(jsonObject);
+                    Log.e("mqttupdate", "Nothing scheduled for this screen: " + why);
+
+                    // Clear the regular sessions, but keep any special date-pinned ones. This
+                    // reply does not mention "futured_sessions" at all, and the standing rule
+                    // is that silence about them changes nothing -- a screen holding a session
+                    // for a future date must not have it cancelled by a quiet week.
+                    String stored = userdata.getString("schedule_json", "");
+                    userdata.edit()
+                            .putString("schedule_json",
+                                    au.com.birrung.tv.signage.model.ContentSchedule.bundle("[]",
+                                            au.com.birrung.tv.signage.model.ContentSchedule
+                                                    .storedFuturedSessions(stored)))
+                            .apply();
+
+                    carteResponse.apiStatus(
+                            au.com.birrung.tv.signage.status.EmptySchedule.STATUS_NO_CONTENT, why);
                     return;
                 }
 
