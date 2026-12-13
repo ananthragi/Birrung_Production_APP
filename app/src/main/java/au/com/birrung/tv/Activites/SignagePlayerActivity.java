@@ -538,13 +538,32 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
         // otherwise the controller shows the right loader (online) or the "No Internet" screen.
         Playlist activeNow = schedule.getActivePlaylist();
         if (activeNow != null) {
+            Log.d(TAG, "Active session " + activeNow.id + " " + describeWhen(activeNow));
             controller.setPlaylist(activeNow);
         } else {
             // Outside any configured session → stop and show the empty-session screen, but still
             // sync in the background so upcoming sessions are downloaded and ready.
+            // Logged with every session's own window, because the commonest cause of a blank
+            // screen is now a session that simply is not meant to play on today's weekday.
+            Log.d(TAG, "Nothing scheduled for " + Playlist.today()
+                    + " (" + au.com.birrung.tv.signage.model.WeekDays.describe(
+                            1 << (au.com.birrung.tv.signage.model.WeekDays.isoWeekday(
+                                    Playlist.today()) - 1))
+                    + ") at " + Playlist.nowSeconds() + "s");
+            for (Playlist p : schedule.playlists) {
+                Log.d(TAG, "  session " + p.id + " " + describeWhen(p));
+            }
             controller.stop();
             showNoSession();
         }
+    }
+
+    /** A session's window in one line: times, weekday selection and any date range. */
+    private static String describeWhen(Playlist p) {
+        return p.startTime + "-" + p.endTime
+                + " on " + p.weekDaysLabel()
+                + (p.hasDateRange() ? " between " + p.fromDate + " and " + p.toDate : "")
+                + " (" + p.files.size() + " item(s))";
     }
 
     private void startSync() {

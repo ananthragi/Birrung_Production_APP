@@ -55,39 +55,40 @@ public class ContentSchedule {
      * <p>Order, most specific first:
      * <ol>
      *   <li>a futured session -- it replaces the day's normal programme while it is on;</li>
-     *   <li>a dated timed session;</li>
+     *   <li>a timed session confined to dates or weekdays;</li>
      *   <li>an undated timed session;</li>
-     *   <li>a dated full-day session;</li>
+     *   <li>a full-day session confined to dates or weekdays;</li>
      *   <li>an undated full-day ("forever") session;</li>
      *   <li>an explicit default, if the backend marks one.</li>
      * </ol>
      *
      * <p>The timed-beats-full-day rule is what makes sessions actually switch instead of the
-     * forever slot always winning, and it is unchanged. Dates add a second axis underneath it:
-     * between two sessions that are otherwise equally specific, the one confined to particular
-     * dates was configured for today deliberately, so it wins.
+     * forever slot always winning, and it is unchanged. Dates and weekdays add a second axis
+     * underneath it: between two sessions that are otherwise equally specific, the one confined
+     * to particular dates, or to the weekdays the operator ticked, was configured for today
+     * deliberately, so it wins.
      */
     public Playlist getActivePlaylistAt(int now, String today, String yesterday) {
         Playlist futured = null;         // a futured session, active right now
-        Playlist datedTimed = null;      // a timed session confined to dates
+        Playlist datedTimed = null;      // a timed session confined to dates or weekdays
         Playlist undatedTimed = null;    // a timed session that runs every day
-        Playlist datedFullDay = null;    // an all-day session confined to dates
+        Playlist datedFullDay = null;    // an all-day session confined to dates or weekdays
         Playlist undatedFullDay = null;  // an all-day session that runs every day
         Playlist def = null;             // an explicit default, if the backend marks one
 
         for (Playlist p : playlists) {
             if (p.isDefault) { if (def == null) def = p; continue; }
-            // A dated session only exists on its own dates; on every other day it is invisible
-            // and the rest of the schedule runs untouched.
+            // A session confined to dates or to particular weekdays only exists on those days;
+            // on every other day it is invisible and the rest of the schedule runs untouched.
             if (!p.appliesNow(today, yesterday, now)) continue;
 
             if (p.isFutured()) {
                 if (futured == null) futured = p;
             } else if (p.isFullDay()) {
-                if (p.hasDateRange()) { if (datedFullDay == null) datedFullDay = p; }
+                if (p.isRestricted()) { if (datedFullDay == null) datedFullDay = p; }
                 else if (undatedFullDay == null) undatedFullDay = p;
             } else {
-                if (p.hasDateRange()) { if (datedTimed == null) datedTimed = p; }
+                if (p.isRestricted()) { if (datedTimed == null) datedTimed = p; }
                 else if (undatedTimed == null) undatedTimed = p;
             }
         }
@@ -211,6 +212,9 @@ public class ContentSchedule {
             String slotId = idPrefix + i;
             String fromDate = s.optString("fromDate", "");
             String toDate = s.optString("toDate", "");
+            // "Plays on" -- the weekdays the operator ticked in the portal. Absent on sessions
+            // configured before that feature existed, which parse to "every day".
+            int weekDays = WeekDays.parse(s);
 
             // A backend playlist: one URL standing for an ordered set of items. Expanded here
             // into ordinary media items so everything downstream -- downloading, validating,
@@ -227,7 +231,7 @@ public class ContentSchedule {
                         slotId, slotId, "", false,
                         s.optString("startTime", "00:00"),
                         s.optString("endTime", "24:00"),
-                        items, fromDate, toDate, futured, s.optString("url", "")));
+                        items, fromDate, toDate, futured, s.optString("url", ""), weekDays));
                 continue;
             }
 
@@ -247,7 +251,7 @@ public class ContentSchedule {
                         slotId, slotId, "", false,
                         s.optString("startTime", "00:00"),
                         s.optString("endTime", "24:00"),
-                        slides, fromDate, toDate, futured, ""));
+                        slides, fromDate, toDate, futured, "", weekDays));
                 continue;
             }
 
@@ -271,7 +275,7 @@ public class ContentSchedule {
                     slotId, slotId, "", false,
                     s.optString("startTime", "00:00"),
                     s.optString("endTime", "24:00"),
-                    files, fromDate, toDate, futured, ""));
+                    files, fromDate, toDate, futured, "", weekDays));
         }
         return out;
     }

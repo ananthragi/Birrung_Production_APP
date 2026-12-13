@@ -54,6 +54,19 @@ public class Playlist {
      */
     public final String playlistUrl;
 
+    /**
+     * The days of the week this session may play on, as a {@link WeekDays} bitmask.
+     *
+     * <p>{@link WeekDays#EVERY_DAY} (0) means unrestricted, which is both the default and what
+     * a session configured before this feature existed parses to.
+     *
+     * <p>This sits ALONGSIDE the date range rather than replacing it, because the portal offers
+     * the two as separate choices ("Selected days" versus "Custom Date") and a session can
+     * carry both: a Christmas-fortnight session that is only meant to run on weekends needs the
+     * dates AND the days, and must satisfy both to play.
+     */
+    public final int weekDayMask;
+
     public Playlist(String id, String name, String version, boolean isDefault,
                     String startTime, String endTime, List<MediaFile> files) {
         this(id, name, version, isDefault, startTime, endTime, files, "", "");
@@ -68,6 +81,14 @@ public class Playlist {
     public Playlist(String id, String name, String version, boolean isDefault,
                     String startTime, String endTime, List<MediaFile> files,
                     String fromDate, String toDate, boolean futured, String playlistUrl) {
+        this(id, name, version, isDefault, startTime, endTime, files, fromDate, toDate,
+                futured, playlistUrl, WeekDays.EVERY_DAY);
+    }
+
+    public Playlist(String id, String name, String version, boolean isDefault,
+                    String startTime, String endTime, List<MediaFile> files,
+                    String fromDate, String toDate, boolean futured, String playlistUrl,
+                    int weekDayMask) {
         this.id = id == null ? "" : id;
         this.name = name == null ? "" : name;
         this.version = version == null ? "" : version;
@@ -79,11 +100,34 @@ public class Playlist {
         this.toDate = toDate == null ? "" : toDate.trim();
         this.futured = futured;
         this.playlistUrl = playlistUrl == null ? "" : playlistUrl.trim();
+        this.weekDayMask = weekDayMask;
     }
 
     /** A session pinned to particular calendar dates, rather than one that runs every day. */
     public boolean hasDateRange() {
         return !fromDate.isEmpty() || !toDate.isEmpty();
+    }
+
+    /** A session pinned to particular weekdays ("Plays on: Mon, Tue, Sat"). */
+    public boolean hasWeekDays() {
+        return weekDayMask != WeekDays.EVERY_DAY;
+    }
+
+    /**
+     * A session the operator confined to particular dates or particular weekdays, rather than
+     * one left running every day.
+     *
+     * <p>Used to rank sessions: between two that are otherwise equally specific, the restricted
+     * one was configured for today deliberately, so it wins. Dates and weekdays count the same
+     * here -- "only on Mondays" is as deliberate a choice as "only on 25 December".
+     */
+    public boolean isRestricted() {
+        return hasDateRange() || hasWeekDays();
+    }
+
+    /** The weekday selection as the backend writes it, for logging. */
+    public String weekDaysLabel() {
+        return WeekDays.describe(weekDayMask);
     }
 
     /** A special session from "futured_sessions", which outranks the day's normal programme. */
@@ -103,8 +147,15 @@ public class Playlist {
      * and avoids parsing (and the timezone traps that come with it).
      */
     public boolean appliesOn(String today) {
+        if (!playsOnWeekdayOf(today)) return false;
         if (!hasDateRange()) return true;
         return inRange(today);
+    }
+
+    /** Whether this session's weekday selection allows the day the given date falls on. */
+    public boolean playsOnWeekdayOf(String date) {
+        if (!hasWeekDays()) return true;
+        return WeekDays.includes(weekDayMask, WeekDays.isoWeekday(date));
     }
 
     private boolean inRange(String date) {
@@ -129,9 +180,15 @@ public class Playlist {
      */
     public boolean appliesNow(String today, String yesterday, int now) {
         if (!isActiveAt(now)) return false;
+
+        // The weekday is judged against the same day as the date, and for the same reason: a
+        // "Friday" session running 22:00 to 02:00 is still Friday's session at 01:00 on the
+        // Saturday morning. Testing the current weekday would cut it dead at midnight.
+        String startedOn = (crossesMidnight() && now <= toSeconds(endTime)) ? yesterday : today;
+
+        if (!playsOnWeekdayOf(startedOn)) return false;
         if (!hasDateRange()) return true;
-        if (crossesMidnight() && now <= toSeconds(endTime)) return inRange(yesterday);
-        return inRange(today);
+        return inRange(startedOn);
     }
 
     /** A slot whose end time is earlier in the day than its start, so it runs past midnight. */
@@ -242,7 +299,10 @@ public class Playlist {
                 o.optString("endTime", "24:00"),
                 files,
                 o.optString("fromDate", ""),
-                o.optString("toDate", "")
+                o.optString("toDate", ""),
+                false,
+                "",
+                WeekDays.parse(o)
         );
     }
 }
