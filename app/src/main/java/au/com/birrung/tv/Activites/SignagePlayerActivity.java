@@ -82,6 +82,8 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
     private PlayerView playerView;
     private ImageView imageView, nocontent, loadingSpinner;
     private View lowSpeedDot;
+    /** Field-diagnostic speed readout beside the low-speed icon; null unless SHOW_NET_STATS. */
+    private TextView netStats;
 
     // Loading indicator (same green striped bar as the login page).
     private View loadingBox;                 // FIRST-TIME: full-screen "Loading, please wait..."
@@ -197,6 +199,7 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
         nocontent = findViewById(R.id.nocontentplay);
         loadingSpinner = findViewById(R.id.loadingSpinner);
         lowSpeedDot = findViewById(R.id.lowSpeedDot);
+        netStats = findViewById(R.id.netStats);
         loadingBox = findViewById(R.id.loadingBox);
         updateLoadingBox = findViewById(R.id.updateLoadingBox);
         updateLoadingPercent = findViewById(R.id.updateLoadingPercent);
@@ -309,6 +312,19 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
         // Continuous network speed monitoring (starts right after login → player).
         speedMonitor = new NetworkSpeedMonitor(this, (mbps, linkSpeed) ->
                 runOnUiThread(() -> onNetworkSpeed(mbps, linkSpeed)));
+
+        // Field diagnostics. The low-speed icon cannot say WHY it is showing: a measured 3 Mbps
+        // and a reference server that could not be reached at all both come through as "low".
+        // Attached only in the test builds -- and only then does the monitor probe upload at
+        // all, so a customer screen generates no extra traffic for it.
+        if (au.com.birrung.tv.BuildConfig.SHOW_NET_STATS && netStats != null) {
+            netStats.setVisibility(View.VISIBLE);
+            netStats.setText("measuring...");
+            speedMonitor.setReadingListener(reading -> {
+                if (isFinishing() || isDestroyed() || netStats == null) return;
+                netStats.setText(reading.oneLine());
+            });
+        }
 
         // Back button → show the logout confirmation instead of closing the app.
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {

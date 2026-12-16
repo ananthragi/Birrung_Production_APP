@@ -9,10 +9,13 @@ import java.io.InputStream;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
+import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
+import okio.BufferedSink;
 
 /**
  * Continuously reports internet speed in Mbps to a listener (on the main thread).
@@ -29,6 +32,57 @@ public class NetworkSpeedMonitor {
     public interface Listener {
         /** @param mbps speed in Mbps (-1 if unknown/offline); @param linkSpeed true = Wi-Fi link, false = measured throughput */
         void onSpeed(double mbps, boolean linkSpeed);
+    }
+
+    /**
+     * A full reading, for the on-screen diagnostic readout. Separate from {@link Listener} so
+     * the indicator logic -- and LoginActivity, which also listens -- are untouched by it.
+     */
+    public interface ReadingListener {
+        void onReading(Reading reading);
+    }
+
+    /** One measurement: what the link is, and what it managed in each direction. */
+    public static final class Reading {
+        /** "ETH", "WIFI", "CELL", "OTHER" or "NONE". */
+        public final String transport;
+        /** Mbps, or {@link #FAILED} / {@link #TOO_FAST_TO_MEASURE}. */
+        public final double downMbps;
+        /** Mbps, {@link #FAILED}, or {@link #NOT_MEASURED} between upload probes. */
+        public final double upMbps;
+
+        public Reading(String transport, double downMbps, double upMbps) {
+            this.transport = transport;
+            this.downMbps = downMbps;
+            this.upMbps = upMbps;
+        }
+
+        /** One short line for the corner of the screen. */
+        public String oneLine() {
+            return transport + "  dn " + format(downMbps) + "  up " + format(upMbps);
+        }
+    }
+
+    /** The probe could not reach the reference server at all. */
+    public static final double FAILED = -1;
+    /** Connected, but the transfer finished too quickly to time -- i.e. comfortably fast. */
+    public static final double TOO_FAST_TO_MEASURE = 1000.0;
+    /** No upload probe on this cycle; upload is sampled less often than download. */
+    public static final double NOT_MEASURED = -2;
+
+    /**
+     * A reading as short display text.
+     *
+     * <p>The failure case is spelled out rather than shown as a number, because "the reference
+     * server was unreachable" and "the link is slow" are the two things this readout exists to
+     * tell apart, and both currently drive the same low-speed icon.
+     */
+    public static String format(double mbps) {
+        if (mbps == NOT_MEASURED) return "--";
+        if (mbps == FAILED) return "FAIL";
+        if (mbps >= TOO_FAST_TO_MEASURE) return "fast";
+        if (mbps < 0) return "--";
+        return String.format(java.util.Locale.US, "%.1f", mbps);
     }
 
     private static final String TAG = "SpeedMonitor";
@@ -48,7 +102,14 @@ public class NetworkSpeedMonitor {
     private static final long WARMUP_BYTES = 64 * 1024;        // skip TCP slow-start
     private static final long PROBE_TOTAL_BYTES = 256 * 1024;  // download up to 256 KB
     private static final long MIN_MEASURED_BYTES = 64 * 1024;  // need >=64 KB measured to trust
-    private static final double OK_SENTINEL = 1000.0;          // "measured fine / can't measure" → not low
+    private static final double OK_SENTINEL = TOO_FAST_TO_MEASURE; // "measured fine / can't measure" → not low
+
+    // Upload is measured for diagnostics only -- nothing in the app decides anything on it --
+    // and every probe is real traffic off the venue's connection, so it is sampled once every
+    // few download cycles rather than on each one.
+    private static final String UPLOAD_URL = "https://speed.cloudflare.com/__up";
+    private static final int UPLOAD_EVERY_N_CYCLES = 4;
+    private static final int UPLOAD_BYTES = 256 * 1024;
 
     private final Context ctx;
     private final Listener listener;
@@ -56,6 +117,7 @@ public class NetworkSpeedMonitor {
     private final OkHttpClient client = new OkHttpClient.Builder()
             .connectTimeout(4, TimeUnit.SECONDS)   // detect "offline" quickly
             .readTimeout(4, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)  // an upload sample may legitimately take longer
             .retryOnConnectionFailure(true) // retry on a fresh connection if a pooled one is dead
             .build();
 
@@ -65,11 +127,19 @@ public class NetworkSpeedMonitor {
     private volatile String probeUrl = null;          // stream URL, used ONLY while streaming a video
     private volatile String defaultSpeedUrl = DEFAULT_SPEED_URL;
     private final Object sleepLock = new Object();
+    private volatile ReadingListener readingListener;
+    private int cycle = 0;
 
     public NetworkSpeedMonitor(Context ctx, Listener listener) {
         this.ctx = ctx.getApplicationContext();
         this.listener = listener;
     }
+
+    /**
+     * Receives a full reading for the on-screen diagnostic readout. Optional: when unset,
+     * nothing extra is measured and no upload traffic is generated.
+     */
+    public void setReadingListener(ReadingListener l) { this.readingListener = l; }
 
     /** Turn on active throughput probing (used while streaming a video). */
     public void setStreaming(boolean streaming) { this.streaming = streaming; }
@@ -110,10 +180,99 @@ public class NetworkSpeedMonitor {
             final double fMbps = mbps;
             main.post(() -> listener.onSpeed(fMbps, false));
 
+            // Diagnostics, only while something is displaying them.
+            ReadingListener rl = readingListener;
+            if (rl != null) {
+                double up = NOT_MEASURED;
+                // No point uploading to a server we just failed to reach, and on a genuinely
+                // dead link it would only burn the write timeout on every cycle.
+                if (mbps != FAILED && (cycle % UPLOAD_EVERY_N_CYCLES) == 0) {
+                    up = probeUpload();
+                }
+                final Reading reading = new Reading(currentTransport(), mbps, up);
+                main.post(() -> rl.onReading(reading));
+            }
+            cycle++;
+
             long waitMs = streaming ? INTERVAL_STREAMING_MS : INTERVAL_IDLE_MS;
             synchronized (sleepLock) {
                 try { sleepLock.wait(waitMs); } catch (InterruptedException ignored) { }
             }
+        }
+    }
+
+    /**
+     * Which link the device is actually using right now.
+     *
+     * <p>Shown beside the speeds because the complaint this readout was added for is an
+     * Ethernet screen displaying the low-speed icon: the first thing worth knowing is whether
+     * the box is on the cable at all, or has quietly fallen back to Wi-Fi.
+     */
+    private String currentTransport() {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+                    ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return "NONE";
+            android.net.Network n = cm.getActiveNetwork();
+            if (n == null) return "NONE";
+            android.net.NetworkCapabilities c = cm.getNetworkCapabilities(n);
+            if (c == null) return "NONE";
+            if (c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)) return "ETH";
+            if (c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) return "WIFI";
+            if (c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)) return "CELL";
+            return "OTHER";
+        } catch (Throwable t) {
+            return "NONE";
+        }
+    }
+
+    /**
+     * Measures upload throughput by posting a fixed block and timing the write itself.
+     *
+     * <p>Timed inside the request body rather than around the call, so connect, TLS and the
+     * server's response are excluded for the same reason they are on the download side.
+     *
+     * @return Mbps, or {@link #FAILED} if the upload could not be completed
+     */
+    private double probeUpload() {
+        try {
+            final byte[] block = new byte[16 * 1024];
+            final long[] span = new long[2];     // [0] = first write, [1] = last write
+
+            RequestBody body = new RequestBody() {
+                @Override public MediaType contentType() {
+                    return MediaType.parse("application/octet-stream");
+                }
+                @Override public long contentLength() { return UPLOAD_BYTES; }
+                @Override public void writeTo(BufferedSink sink) throws java.io.IOException {
+                    int sent = 0;
+                    span[0] = System.nanoTime();
+                    while (sent < UPLOAD_BYTES) {
+                        int n = Math.min(block.length, UPLOAD_BYTES - sent);
+                        sink.write(block, 0, n);
+                        sent += n;
+                    }
+                    sink.flush();
+                    span[1] = System.nanoTime();
+                }
+            };
+
+            Request req = new Request.Builder().url(UPLOAD_URL).post(body).build();
+            try (Response resp = client.newCall(req).execute()) {
+                if (!resp.isSuccessful()) return FAILED;
+                long elapsedNs = span[1] - span[0];
+                if (span[0] == 0 || elapsedNs <= 0) return FAILED;
+                if (elapsedNs < 2_000_000L) return TOO_FAST_TO_MEASURE;
+                double seconds = elapsedNs / 1_000_000_000.0;
+                double mbps = (UPLOAD_BYTES * 8.0 / seconds) / 1_000_000.0;
+                Log.d(TAG, "Upload probe: " + UPLOAD_BYTES + " bytes in "
+                        + String.format(java.util.Locale.US, "%.3f", seconds) + "s = "
+                        + String.format(java.util.Locale.US, "%.1f", mbps) + " Mbps");
+                return mbps;
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Upload probe failed: " + e.getMessage());
+            return FAILED;
         }
     }
 
