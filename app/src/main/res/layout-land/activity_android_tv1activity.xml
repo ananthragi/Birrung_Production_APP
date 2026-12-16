@@ -220,4 +220,29 @@
         android:src="@drawable/no_wifi"
         android:visibility="gone" />
 
+    <!-- Field diagnostics: measured down/up speed and the active link, immediately left of the
+         low-speed icon. Shown only in the sandbox and staging builds (BuildConfig.SHOW_NET_STATS)
+         so a customer screen never displays it. Unlike the icon it does not blink: it is there
+         to be read off a screen that is misbehaving. -->
+    <TextView
+        android:id="@+id/netStats"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_alignParentBottom="true"
+        android:layout_alignParentEnd="true"
+        android:layout_alignParentRight="true"
+        android:layout_marginEnd="@dimen/_28sdp"
+        android:layout_marginRight="@dimen/_28sdp"
+        android:layout_marginBottom="@dimen/_10sdp"
+        android:alpha="0.6"
+        android:background="#66000000"
+        android:paddingStart="@dimen/_4sdp"
+        android:paddingLeft="@dimen/_4sdp"
+        android:paddingEnd="@dimen/_4sdp"
+        android:paddingRight="@dimen/_4sdp"
+        android:singleLine="true"
+        android:textColor="#FFFFFF"
+        android:textSize="@dimen/_7sdp"
+        android:visibility="gone" />
+
 </RelativeLayout>
