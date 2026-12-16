@@ -85,6 +85,23 @@ public class NetworkSpeedMonitor {
         return String.format(java.util.Locale.US, "%.1f", mbps);
     }
 
+    /**
+     * A reading in the form the backend's networkUpdate endpoint takes: a number and a unit,
+     * e.g. "47.3 Mbps" or "100 Kbps". Matches the samples the backend team supplied.
+     *
+     * <p>A probe that could not complete is reported as "0 Mbps" rather than left out, so the
+     * operator panel always holds a value for every screen. Note that 0 therefore means "this
+     * screen could not transfer anything to the reference server", which on a venue network
+     * that blocks the reference host is not the same as "this link is dead" -- the screen may
+     * be playing perfectly. Nothing in the app decides anything on this figure.
+     */
+    public static String apiValue(double mbps) {
+        if (mbps >= TOO_FAST_TO_MEASURE) return "1000 Mbps";   // faster than the probe can time
+        if (mbps < 0) return "0 Mbps";                         // FAILED or NOT_MEASURED
+        if (mbps < 1.0) return String.format(java.util.Locale.US, "%.0f Kbps", mbps * 1000.0);
+        return String.format(java.util.Locale.US, "%.1f Mbps", mbps);
+    }
+
     private static final String TAG = "SpeedMonitor";
     // Fast, reliable CDN endpoint for measuring the DEVICE'S internet speed (like a speed test).
     // Measuring the content server instead would report that server's per-connection limit,
@@ -127,6 +144,10 @@ public class NetworkSpeedMonitor {
     private volatile String probeUrl = null;          // stream URL, used ONLY while streaming a video
     private volatile String defaultSpeedUrl = DEFAULT_SPEED_URL;
     private final Object sleepLock = new Object();
+    // Held for the duration of a probe. Two probes running at once share the same link and
+    // each under-reports the other, so the periodic report and the on-screen loop take turns
+    // rather than measuring over the top of one another.
+    private final Object probeLock = new Object();
     private volatile ReadingListener readingListener;
     private int cycle = 0;
 
@@ -175,29 +196,48 @@ public class NetworkSpeedMonitor {
             // Otherwise measure the device's real internet speed against a fast CDN reference.
             String url = (streaming && probeUrl != null && !probeUrl.isEmpty())
                     ? probeUrl : defaultSpeedUrl;
-            double mbps = probeThroughput(url);
+            final double mbps;
+            synchronized (probeLock) {
+                mbps = probeThroughput(url);
 
-            final double fMbps = mbps;
-            main.post(() -> listener.onSpeed(fMbps, false));
-
-            // Diagnostics, only while something is displaying them.
-            ReadingListener rl = readingListener;
-            if (rl != null) {
-                double up = NOT_MEASURED;
-                // No point uploading to a server we just failed to reach, and on a genuinely
-                // dead link it would only burn the write timeout on every cycle.
-                if (mbps != FAILED && (cycle % UPLOAD_EVERY_N_CYCLES) == 0) {
-                    up = probeUpload();
+                // Diagnostics, only while something is displaying them.
+                ReadingListener rl = readingListener;
+                if (rl != null) {
+                    double up = NOT_MEASURED;
+                    // No point uploading to a server we just failed to reach, and on a genuinely
+                    // dead link it would only burn the write timeout on every cycle.
+                    if (mbps != FAILED && (cycle % UPLOAD_EVERY_N_CYCLES) == 0) {
+                        up = probeUpload();
+                    }
+                    final Reading reading = new Reading(currentTransport(), mbps, up);
+                    main.post(() -> rl.onReading(reading));
                 }
-                final Reading reading = new Reading(currentTransport(), mbps, up);
-                main.post(() -> rl.onReading(reading));
             }
+            main.post(() -> listener.onSpeed(mbps, false));
             cycle++;
 
             long waitMs = streaming ? INTERVAL_STREAMING_MS : INTERVAL_IDLE_MS;
             synchronized (sleepLock) {
                 try { sleepLock.wait(waitMs); } catch (InterruptedException ignored) { }
             }
+        }
+    }
+
+    /**
+     * One complete, fresh reading: download then upload, for the periodic report to the
+     * backend. Blocking -- it can take several seconds -- so call it off the main thread.
+     *
+     * <p>Always measured against the internet reference, never the stream server, even while a
+     * video is playing: what is being reported is the venue's connection, not how one CDN is
+     * serving one file.
+     */
+    public Reading measureNow() {
+        synchronized (probeLock) {
+            double down = probeThroughput(defaultSpeedUrl);
+            // A link that could not fetch anything will not upload either; attempting it only
+            // burns the write timeout and delays the report.
+            double up = (down == FAILED) ? FAILED : probeUpload();
+            return new Reading(currentTransport(), down, up);
         }
     }
 

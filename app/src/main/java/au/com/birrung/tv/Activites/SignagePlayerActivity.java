@@ -38,6 +38,7 @@ import au.com.birrung.tv.signage.StorageStatusReporter;
 import au.com.birrung.tv.signage.model.ContentSchedule;
 import au.com.birrung.tv.signage.model.MediaFile;
 import au.com.birrung.tv.signage.model.Playlist;
+import au.com.birrung.tv.signage.net.NetworkReporter;
 import au.com.birrung.tv.signage.net.NetworkSpeedMonitor;
 import au.com.birrung.tv.signage.player.PlaylistController;
 import au.com.birrung.tv.signage.storage.LocalStorageManager;
@@ -111,6 +112,7 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
     private PlaylistController controller;
     private ContentSchedule schedule;
     private NetworkSpeedMonitor speedMonitor;
+    private NetworkReporter netReporter;
     private String lastScheduleJson = "";       // to detect content changes across launches/updates
     /** Guards against stacking playlist-manifest fetches while one is already in flight. */
     private boolean resolvingPlaylists = false;
@@ -315,8 +317,8 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
 
         // Field diagnostics. The low-speed icon cannot say WHY it is showing: a measured 3 Mbps
         // and a reference server that could not be reached at all both come through as "low".
-        // Attached only in the test builds -- and only then does the monitor probe upload at
-        // all, so a customer screen generates no extra traffic for it.
+        // Attached only in the test builds. (Upload is probed on customer screens too, but
+        // only once every fifteen minutes, for the report below -- not on this display loop.)
         if (au.com.birrung.tv.BuildConfig.SHOW_NET_STATS && netStats != null) {
             netStats.setVisibility(View.VISIBLE);
             netStats.setText("measuring...");
@@ -343,6 +345,10 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
         // Catches a sign-out that was queued before the app was last killed.
         au.com.birrung.tv.signage.status.SessionStatusManager.get(this).syncNow();
         speedMonitor.start();
+        // Tell the backend what this screen's connection is managing, every 15 minutes. Runs on
+        // every build: the corner readout above is a test-build aid, this is a product feature.
+        netReporter = new NetworkReporter(this, speedMonitor);
+        netReporter.start();
         refreshFromServer();  // on every launch: check the server for newer content and download it
     }
 
@@ -1047,6 +1053,7 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
         dotHandler.removeCallbacksAndMessages(null);
         if (loadingBarAnim != null) { loadingBarAnim.cancel(); loadingBarAnim = null; }
         if (speedMonitor != null) speedMonitor.stop();
+        if (netReporter != null) netReporter.stop();
         if (connectivityManager != null && networkCallback != null) {
             try { connectivityManager.unregisterNetworkCallback(networkCallback); } catch (Exception ignored) { }
         }
