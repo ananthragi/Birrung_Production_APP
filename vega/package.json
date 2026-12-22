@@ -1,0 +1,21 @@
+{
+  "name": "birrung-vega",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Birrung signage for Amazon Vega OS: activation code, then the venue's page full-screen.",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --experimental-strip-types --test src/__tests__/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@amazon-devices/react-native-kepler": "^4.0.2",
+    "@amazon-devices/webview": "^4.0.5",
+    "@amazon-devices/react-native-async-storage__async-storage": "^2.1.9000000002",
+    "react": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.1",
+    "typescript": "^5.6.0"
+  }
+}

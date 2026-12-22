@@ -1,0 +1,9 @@
+# Nothing is installed yet -- the tests run on Node alone -- but the moment anyone runs
+# npm install or builds a package, these appear and must not be committed.
+node_modules/
+*.vpkg
+build/
+dist/
+.vega/
+npm-debug.log*
+yarn-error.log*
