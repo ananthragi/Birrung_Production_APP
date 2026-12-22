@@ -71,6 +71,26 @@ public class NetworkSpeedMonitor {
     public static final double NOT_MEASURED = -2;
 
     /**
+     * At or below this, the screen shows the low-speed / offline icon. Set by the client:
+     * 5 Mbps originally, lowered to 2 Mbps on 19 December 2026.
+     *
+     * <p>Lives here rather than in either screen because the player and the login screen both
+     * draw the same icon, and a threshold written out twice is a threshold that drifts.
+     */
+    public static final double LOW_SPEED_MBPS = 2.0;
+
+    /**
+     * Whether a reading should light the low-speed icon.
+     *
+     * <p>Note that {@link #FAILED} (-1) counts as low: a probe that could not reach the
+     * reference server at all is reported the same way a genuinely slow link is. That is a
+     * known limitation, and the on-screen readout exists to tell the two apart.
+     */
+    public static boolean isLowSpeed(double mbps) {
+        return mbps <= LOW_SPEED_MBPS;
+    }
+
+    /**
      * A reading as short display text.
      *
      * <p>The failure case is spelled out rather than shown as a number, because "the reference

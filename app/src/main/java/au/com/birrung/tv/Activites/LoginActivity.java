@@ -319,8 +319,8 @@ public class LoginActivity extends AppCompatActivity  {
         speedMonitor = new au.com.birrung.tv.signage.net.NetworkSpeedMonitor(
                 this, (mbps, linkSpeed) -> {
             if (isFinishing() || isDestroyed()) return;
-            // <= 5 Mbps (which also covers offline, reported as -1) -> show the icon.
-            if (mbps <= 5.0) startLowSpeedIndicator();
+            // At or below the low-speed threshold (which also covers offline, reported as -1).
+            if (au.com.birrung.tv.signage.net.NetworkSpeedMonitor.isLowSpeed(mbps)) startLowSpeedIndicator();
             else stopLowSpeedIndicator();
 
             // The probe actually fetches bytes over the internet, so a failure (-1) means

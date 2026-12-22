@@ -1,6 +1,8 @@
 package au.com.birrung.tv.signage.net;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -59,5 +61,29 @@ public class NetworkReportFormatTest {
     @Test
     public void theReportIntervalIsTheFifteenMinutesTheBackendAskedFor() {
         assertEquals(15 * 60 * 1000L, NetworkReporter.INTERVAL_MS);
+    }
+
+    @Test
+    public void theLowSpeedIconThresholdIsTwoMegabits() {
+        // Set by the client: 5 Mbps originally, lowered to 2 on 19 December 2026.
+        assertEquals(2.0, NetworkSpeedMonitor.LOW_SPEED_MBPS, 0.0001);
+        assertTrue(NetworkSpeedMonitor.isLowSpeed(1.9));
+        assertTrue("the threshold is inclusive", NetworkSpeedMonitor.isLowSpeed(2.0));
+        assertFalse(NetworkSpeedMonitor.isLowSpeed(2.1));
+    }
+
+    @Test
+    public void whatUsedToTripTheIconBetweenTwoAndFiveNoLongerDoes() {
+        // The whole point of the change: 3 Mbps used to show the icon and must not now.
+        assertFalse(NetworkSpeedMonitor.isLowSpeed(3.0));
+        assertFalse(NetworkSpeedMonitor.isLowSpeed(5.0));
+    }
+
+    @Test
+    public void aProbeThatFailedStillCountsAsLow() {
+        // -1 means the reference server was unreachable, which the icon must still report --
+        // this is also why it cannot tell a blocked probe from a slow link on its own.
+        assertTrue(NetworkSpeedMonitor.isLowSpeed(NetworkSpeedMonitor.FAILED));
+        assertFalse(NetworkSpeedMonitor.isLowSpeed(NetworkSpeedMonitor.TOO_FAST_TO_MEASURE));
     }
 }

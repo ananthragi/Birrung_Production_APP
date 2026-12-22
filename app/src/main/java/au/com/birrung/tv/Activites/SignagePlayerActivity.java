@@ -357,10 +357,10 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
     /** Called on the main thread whenever a fresh speed reading arrives. */
     private void onNetworkSpeed(double mbps, boolean linkSpeed) {
         if (isFinishing() || isDestroyed()) return;
-        // "No wifi" icon (bottom-right) when internet is at or below 5 Mbps (also covers offline).
-        // The monitor probes continuously (~every 3s), so we react on the FIRST reading — the icon
-        // appears the moment speed drops to <= 5 Mbps and clears the moment it recovers.
-        boolean low = mbps <= 5.0;
+        // "No wifi" icon (bottom-right) when internet is at or below the low-speed threshold
+        // (also covers offline). We react on the FIRST reading rather than averaging, so the icon
+        // appears the moment speed drops below it and clears the moment it recovers.
+        boolean low = NetworkSpeedMonitor.isLowSpeed(mbps);
         Log.d("NETWORK_SPEED", ""+ mbps);
         if (low) startLowSpeedIndicator();
         else stopLowSpeedIndicator();
@@ -385,7 +385,7 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
         }
     };
 
-    /** Connection dropped to <= 5 Mbps (or offline) → begin the blink cycle (shows immediately). */
+    /** Connection dropped to the low-speed threshold (or offline) → begin the blink cycle (shows immediately). */
     private void startLowSpeedIndicator() {
         if (lowActive) return;
         lowActive = true;
@@ -394,7 +394,7 @@ public class SignagePlayerActivity extends AppCompatActivity implements MqttHelp
         dotHandler.post(dotShowStep);
     }
 
-    /** Connection recovered above 5 Mbps → stop blinking and hide the icon immediately. */
+    /** Connection recovered above the low-speed threshold → stop blinking and hide the icon. */
     private void stopLowSpeedIndicator() {
         lowActive = false;
         dotHandler.removeCallbacks(dotShowStep);
