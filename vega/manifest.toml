@@ -1,24 +1,89 @@
-# Vega app manifest.
-#
-# INCOMPLETE AND UNVERIFIED. The full schema is not in the documentation I could read,
-# and there is no SDK on this machine to generate one from. Regenerate this from the
-# Vega Studio "WebView" template once the SDK is installed, then fold in the two
-# sections below, which ARE documented and are the two this app actually needs.
+schema-version = 1
 
 [package]
 title = "Birrung"
-# The real identifier comes from the SDK template; this is a placeholder.
-id = "au.com.birrung.tv.vega"
 version = "0.1.0"
+# Floor so local builds pass vpt validate; pass an increasing --build-number for every Appstore upload.
+build-number = 1
+id = "au.com.birrung.tv.vega"
 
-# Text entry for the activation code. Amazon documents this service as what provides the
-# on-screen keyboard; whether it also serves a native TextInput is one of the open
-# questions in the README.
+[os.version]
+min = "2.0"
+target = "2.0"
+
+[needs]
+# Core OS module. Every Vega app needs this one.
+# The WebView native module, which is what actually draws the venue's page.
+# Id taken from @amazon-devices/webview 4.0.5 kepler-compatibility.json.
+[[needs.module]]
+id = "/com.amazon.kepler.webview_4@IWebview_4"
+
+# The AsyncStorage native module, which is where the activation code is kept so the
+# screen comes back to its content after a power cut without anyone typing anything.
+# Id taken from @amazon-devices/react-native-async-storage__async-storage
+# 2.1.9000000002 kepler-compatibility.json.
+[[needs.module]]
+id = "/com.amazon.kepler.async_storage__async_storage_2@IAsyncStorage__AsyncStorage_1"
+
+[components]
+[[components.interactive]]
+id = "au.com.birrung.tv.vega.main"
+runtime-module = "/com.amazon.kepler.runtime.react_native_kepler_4@IReactNativeKepler_0"
+launch-type = "singleton"
+categories = ["com.amazon.category.main"]
+
+[wants]
+# Web renderer service for rendering web content
+[[wants.service]]
+id = "com.amazon.webview.renderer_service"
+
+# If Web App needs keyboard support
 [[wants.service]]
 id = "com.amazon.inputmethod.service"
 
-# From WebView 4.0.2 onward, plain-HTTP URLs are refused unless named here. Both Birrung
-# hosts are HTTPS and the page was checked for mixed content, so nothing is listed -- the
-# section is kept as the place to put an exception if one is ever genuinely needed.
-[network-traffic-policy.cleartext]
-allowed-domains = []
+# If Web App needs video playback
+[[wants.service]]
+id = "com.amazon.media.server"
+
+# Required for emitting metrics from video playback
+[[wants.service]]
+id = "com.amazon.mediametrics.service"
+
+# Required for video playback on stable APIs
+[[wants.service]]
+id = "com.amazon.mediabuffer.service"
+[[wants.service]]
+id = "com.amazon.mediatransform.service"
+
+# If Web App needs audio playback
+[[wants.service]]
+id = "com.amazon.audio.stream"
+
+# Required for audio management features to work in WebView, features like audio focus, volume control 
+[[wants.service]]
+id = "com.amazon.audio.control"
+
+# To enable accessibility support for your app, we recommend you add the UCC service with the Service Registrar
+[[wants.service]]
+id = "com.amazon.kepler.ucc.publisher"
+
+# Uncomment below section to enable encrypted media playback (DRM content)
+# [[wants.service]]
+# id = "com.amazon.drm.key"
+# [[wants.service]]
+# id = "com.amazon.drm.crypto"
+# [[needs.privilege]]
+# id = "com.amazon.privilege.security.file-sharing"
+
+# Signing in and the 15-minute speed report both need the network.
+[[wants.service]]
+id = "com.amazon.network.service"
+
+# Enable Group-IPC to access media services
+[[wants.service]]
+id = "com.amazon.gipc.uuid.*"
+[offers]
+[[offers.service]]
+id = "com.amazon.gipc.uuid.*" 
+
+# You may add other services as needed

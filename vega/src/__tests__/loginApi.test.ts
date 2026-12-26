@@ -77,18 +77,47 @@ describe('extractJson', () => {
   });
 });
 
+/** Reads one field back out of a form-urlencoded request body. */
+function field(body: string, name: string): string | null {
+  for (const pair of body.split('&')) {
+    const eq = pair.indexOf('=');
+    if (eq < 0) continue;
+    if (decodeURIComponent(pair.slice(0, eq)) === name) {
+      return decodeURIComponent(pair.slice(eq + 1));
+    }
+  }
+  return null;
+}
+
 describe('the network calls', () => {
   test('signIn posts the code as "sessioId", the spelling this endpoint wants', async () => {
     let seenUrl = '';
     let seenField: unknown = null;
     const r = await signIn(CODE, SANDBOX, async (url, init) => {
       seenUrl = url;
-      seenField = (init.body as FormData).get('sessioId');
+      seenField = field(init.body, 'sessioId');
       return { text: async () => '{"status":"1"}' };
     });
     assert.equal(seenUrl, 'https://sandbox.birrung.com.au/apklogin');
     assert.equal(seenField, CODE);
     assert.equal(r.ok, true);
+  });
+
+  test('the request body carries the code, and the "@" survives encoding', async () => {
+    // The bug this guards: on the virtual device the body went out with no sessioId at
+    // all, and the backend answers a missing field with the same wording it uses for a
+    // wrong code -- so a broken request looked exactly like a rejected activation code.
+    let seenBody = '';
+    let seenType = '';
+    await signIn(CODE, SANDBOX, async (_url, init) => {
+      seenBody = init.body;
+      seenType = init.headers['Content-Type'] ?? '';
+      return { text: async () => '{"status":"1"}' };
+    });
+    assert.equal(seenType, 'application/x-www-form-urlencoded');
+    assert.notEqual(seenBody, '');
+    assert.equal(seenBody, 'sessioId=77%40ghi7');
+    assert.equal(field(seenBody, 'sessioId'), CODE);
   });
 
   test('an unreachable server is reported as a connection problem, not a bad code', async () => {
@@ -100,7 +129,7 @@ describe('the network calls', () => {
   test('signOut posts "sessionId" -- the other spelling -- and never throws', async () => {
     let seenField: unknown = null;
     await signOut(CODE, SANDBOX, async (_url, init) => {
-      seenField = (init.body as FormData).get('sessionId');
+      seenField = field(init.body, 'sessionId');
       return { text: async () => 'ok' };
     });
     assert.equal(seenField, CODE);

@@ -102,9 +102,31 @@ export function interpretLoginResponse(body: string, code: string): LoginResult 
 }
 
 /** Injected so the logic above can be exercised without a network. */
-export type FetchLike = (url: string, init: { method: string; body: FormData }) => Promise<{
-  text: () => Promise<string>;
-}>;
+export type FetchLike = (
+  url: string,
+  init: { method: string; headers: Record<string, string>; body: string },
+) => Promise<{ text: () => Promise<string> }>;
+
+/**
+ * Builds a form-urlencoded request body.
+ *
+ * Why not FormData, which is what the Android app effectively sends? Because on Vega,
+ * fetch() hands multipart bodies to the native networking layer to serialise, and that
+ * did not happen: the request reached the backend with no sessioId field at all, and the
+ * backend answers a missing field with the very same "Incorrect activation code" text it
+ * uses for a wrong one -- so a transport fault read on screen as a rejected code.
+ *
+ * The backend accepts urlencoded and multipart alike (verified against the sandbox for
+ * both), and urlencoded is a plain string this code builds itself, with no native
+ * serialisation step to go wrong.
+ */
+function formBody(fields: Record<string, string>): string {
+  return Object.entries(fields)
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join('&');
+}
+
+const FORM_HEADERS = { 'Content-Type': 'application/x-www-form-urlencoded' };
 
 /**
  * Signs a screen in.
@@ -118,10 +140,12 @@ export async function signIn(
   env: EnvironmentConfig,
   doFetch: FetchLike,
 ): Promise<LoginResult> {
-  const form = new FormData();
-  form.append('sessioId', code);
   try {
-    const response = await doFetch(env.baseUrl + 'apklogin', { method: 'POST', body: form });
+    const response = await doFetch(env.baseUrl + 'apklogin', {
+      method: 'POST',
+      headers: FORM_HEADERS,
+      body: formBody({ sessioId: code }),
+    });
     return interpretLoginResponse(await response.text(), code);
   } catch {
     // Unreachable server, DNS failure, timeout. Distinct from a rejected code, because
@@ -143,10 +167,13 @@ export async function signOut(
   doFetch: FetchLike,
 ): Promise<void> {
   if (code === '') return;
-  const form = new FormData();
-  form.append('sessionId', code);   // note: "sessionId" here, unlike apklogin above
   try {
-    await doFetch(env.baseUrl + 'screen_logout', { method: 'POST', body: form });
+    await doFetch(env.baseUrl + 'screen_logout', {
+      method: 'POST',
+      headers: FORM_HEADERS,
+      // note: "sessionId" here, unlike apklogin above
+      body: formBody({ sessionId: code }),
+    });
   } catch {
     // Deliberately swallowed.
   }

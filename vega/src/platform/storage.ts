@@ -4,18 +4,14 @@
  * A signage screen is power-cycled constantly -- by cleaners, by timers, by the venue
  * closing -- and must come back up showing content without anyone typing anything.
  *
- * ---------------------------------------------------------------------------
- * UNVERIFIED: the import path below.
- *
- * Amazon publishes this library as "@amazon-devices/react-native-async-storage__async-storage".
- * Whether the IMPORT specifier stays the upstream one (as below) or becomes the scoped
- * package name is not stated in the docs I could read, and there is no SDK on this
- * machine to check against. Every other file imports from here and nowhere else, so if it
- * is wrong it is a one-line fix in one place.
- * ---------------------------------------------------------------------------
+ * The import is the scoped package name, not the upstream one. The package's own
+ * metadata carries a "temporary-alias-for-package" field naming
+ * "@react-native-async-storage/async-storage", but that records what it is a port OF --
+ * Metro still resolves it by the name it is published under, and the upstream specifier
+ * fails the build with "could not be found within the project".
  */
 
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from '@amazon-devices/react-native-async-storage__async-storage';
 
 const KEY = 'birrung.activationCode';
 

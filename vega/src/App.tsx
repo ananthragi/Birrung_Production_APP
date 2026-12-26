@@ -1,5 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import * as React from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import {
+  useHideSplashScreenCallback,
+  usePreventHideSplashScreen,
+} from '@amazon-devices/react-native-kepler';
 import { LoginScreen } from './screens/LoginScreen.tsx';
 import { PlayerScreen } from './screens/PlayerScreen.tsx';
 import { clearCode, loadCode, saveCode } from './platform/storage.ts';
@@ -16,10 +21,17 @@ type Phase =
  * means "sign out?", not "go back"), a router would be more moving parts than the problem
  * has.
  */
-export default function App() {
+export const App = () => {
   const [phase, setPhase] = useState<Phase>({ at: 'starting' });
 
-  // A signage screen is power-cycled constantly, so a screen that has been activated once
+  // Vega keeps the splash screen up until the app says otherwise. Nothing hides it for
+  // us, so every path below has to reach a hide call -- including the failure paths, or
+  // a screen that cannot load its page sits on the splash for ever with no way to tell
+  // anyone why.
+  usePreventHideSplashScreen();
+  const hideSplash = useHideSplashScreenCallback();
+
+  // A signage screen is power-cycled constantly, so one that has been activated before
   // must come straight back to its content without anyone touching a remote.
   useEffect(() => {
     void (async () => {
@@ -41,6 +53,7 @@ export default function App() {
   if (phase.at === 'login') {
     return (
       <LoginScreen
+        onReady={hideSplash}
         onSignedIn={(code, noContent) => {
           void saveCode(code);
           setPhase({ at: 'playing', code, noContent });
@@ -53,13 +66,14 @@ export default function App() {
     <PlayerScreen
       code={phase.code}
       noContent={phase.noContent}
+      onReady={hideSplash}
       onSignedOut={() => {
         void clearCode();
         setPhase({ at: 'login' });
       }}
     />
   );
-}
+};
 
 const styles = StyleSheet.create({
   splash: { flex: 1, backgroundColor: '#0B1F2A', alignItems: 'center', justifyContent: 'center' },

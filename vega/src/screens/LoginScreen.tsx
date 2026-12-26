@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import * as React from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { CURRENT } from '../config.ts';
 import { isWellFormed, normalise } from '../activation.ts';
@@ -16,10 +17,16 @@ import { signIn, INVALID_CODE_MESSAGE } from '../loginApi.ts';
  * on-screen keypad here and drive it with the D-pad. Both are contained to this file.
  * ---------------------------------------------------------------------------
  */
-export function LoginScreen(props: { onSignedIn: (code: string, noContent: boolean) => void }) {
+export const LoginScreen = (props: {
+  onReady: () => void;
+  onSignedIn: (code: string, noContent: boolean) => void;
+}) => {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  // Nothing else is loading on this screen, so the splash can go as soon as it draws.
+  useEffect(() => { props.onReady(); }, []);
 
   async function submit() {
     const entered = normalise(code);
@@ -73,7 +80,7 @@ export function LoginScreen(props: { onSignedIn: (code: string, noContent: boole
       )}
     </View>
   );
-}
+};
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#0B1F2A', alignItems: 'center', justifyContent: 'center', padding: 48 },
