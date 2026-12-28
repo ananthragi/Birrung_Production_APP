@@ -31,6 +31,12 @@ export interface SignagePlayerScreenProps {
   readonly lowSpeed?: boolean;
   /** The latest reading, for the field-diagnostic line. Left out on a customer build. */
   readonly reading?: Reading;
+  /**
+   * Real download progress for the file the screen is waiting on, 0..100. Negative, or left
+   * out, means the size is unknown -- the loader then spins rather than claiming a figure,
+   * exactly as showDownloadProgress's `percent < 0` guard does.
+   */
+  readonly downloadPercent?: number;
 }
 
 /** Vega needs the explicit scheme for a local file; an https URL is passed through. */
@@ -42,6 +48,12 @@ function imageUri(source: string, local: boolean): string {
 export function SignagePlayerScreen(props: SignagePlayerScreenProps): React.JSX.Element {
   const { state, webPageUri, onFirstFrame, onEnded, onError, onWebTime, onUnsupported } = props;
   const { surface, overlay, holdingFrame, showHolding } = state;
+
+  // showDownloadProgress's guard: a negative percent means nothing is known about the size,
+  // so the indicators are left as they are rather than shown at a made-up figure.
+  const raw = props.downloadPercent ?? -1;
+  const known = raw >= 0;
+  const percent = Math.max(0, Math.min(100, Math.round(raw)));
 
   // Vega has no PDF renderer. Report it once per surface so the rotation moves on rather than
   // the screen sitting on a blank frame.
@@ -87,17 +99,34 @@ export function SignagePlayerScreen(props: SignagePlayerScreenProps): React.JSX.
         />
       )}
 
+      {/* FIRST-TIME loader: the real 0..100% bar, indeterminate only while the size is
+          unknown. An installer watching a blank screen needs to see it moving. */}
       {overlay === 'loader' && (
         <View style={styles.overlay}>
-          <ActivityIndicator size="large" color="#FFFFFF" />
-          <Text style={styles.overlayText}>Loading content…</Text>
+          {known ? (
+            <View style={styles.barTrack}>
+              <View style={[styles.barFill, { width: `${percent}%` }]} />
+            </View>
+          ) : (
+            <ActivityIndicator size="large" color="#FFFFFF" />
+          )}
+          <Text style={styles.overlayText}>
+            {known ? `Loading content… ${percent}%` : 'Loading content…'}
+          </Text>
         </View>
       )}
 
+      {/* UPDATE chip: old content keeps playing, so this is the only sign the new file is
+          being saved. Same two sentences the Java swaps between at 100%. */}
       {overlay === 'updating' && (
         <View style={styles.cornerHint}>
           <ActivityIndicator size="small" color="#FFFFFF" />
-          <Text style={styles.cornerHintText}>New content loading…</Text>
+          <Text style={styles.cornerHintText}>
+            {known && percent >= 100
+              ? 'Download Complete, Preparing Content'
+              : 'New Content Loading, Please Wait'}
+          </Text>
+          {known && <Text style={styles.cornerHintPercent}>{percent}%</Text>}
         </View>
       )}
 
@@ -141,4 +170,16 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.6)',
   },
   cornerHintText: { color: '#FFFFFF', fontSize: 14, marginLeft: 8 },
+  cornerHintPercent: { color: '#FFFFFF', fontSize: 14, marginLeft: 8, fontWeight: 'bold' },
+
+  // The full-screen loader's determinate bar, standing in for the Android ProgressBar.
+  barTrack: {
+    width: '40%',
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255,255,255,0.25)',
+    overflow: 'hidden',
+    marginBottom: 12,
+  },
+  barFill: { height: '100%', borderRadius: 3, backgroundColor: '#F58634' },
 });

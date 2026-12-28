@@ -13,6 +13,7 @@
  * injected, which is what lets the backoff, the polling cadence and the sign-out rules be tested
  * without waiting in real time.
  */
+import { type EnvironmentConfig } from '../../config.ts';
 import { type FetchLike } from '../../loginApi.ts';
 import {
   type ContentSchedule,
@@ -32,6 +33,8 @@ import { PlaylistManifestStore } from '../playlist/playlistManifestStore.ts';
 import { reportIfReady } from '../playlist/playlistReadyReporter.ts';
 import { type GetText, playlistUrlsIn, resolvePlaylists } from '../playlist/playlistResolver.ts';
 import { fetchSchedule, clockTime, type ScheduleRefresh } from '../status/scheduleApi.ts';
+import { reportStorageStatus } from '../status/storageStatusReporter.ts';
+import { baseName } from '../storage/fsPort.ts';
 import { LocalStorageManager } from '../storage/localStorageManager.ts';
 import { ContentSyncManager } from '../sync/contentSyncManager.ts';
 import { type SyncReport, summary } from '../sync/syncReport.ts';
@@ -68,6 +71,8 @@ export interface HostDeps {
   readonly readyStore: KeyValueStore;
   readonly doFetch: FetchLike;
   readonly getText: GetText;
+  /** Which backend to post to. Left out, the build's configured environment is used. */
+  readonly env?: EnvironmentConfig;
   readonly timers?: Timers;
   isOnline(): boolean;
   now?(): number;
@@ -160,6 +165,34 @@ export class SignageHost {
     this.lastContentErrorAt = now;
     this.log('Playback error -> re-downloading content');
     await this.runSync();
+  }
+
+  /**
+   * Scheduled content is not downloaded yet and nothing is playing.
+   *
+   * Ported from SignagePlayerActivity's onWaitingForContent callback. Online, the loader the
+   * controller has already asked for is the right answer: the file is downloading. Offline it
+   * is not -- the screen should keep showing whatever it already has, and only a screen with
+   * nothing at all on disk should fall back to the offline image.
+   *
+   * This is the other half of playing offline: downloading everything is no use if a screen
+   * that loses its connection then sits on a spinner instead of the content it holds.
+   */
+  async onWaitingForContent(): Promise<void> {
+    if (!this.running || this.d.isOnline()) return;
+    const path = await this.d.storage.mostRecentPlayableFile();
+    if (!this.running) return;
+    if (path === null) {
+      // Nothing has ever been downloaded, so there is genuinely nothing to show.
+      this.log('Offline with nothing downloaded -> showing the offline screen');
+      this.d.controller.showOffline();
+      return;
+    }
+    // mostRecentPlayableFile() hands back a full path; playLocalFallback() resolves the
+    // directory itself, so it wants the bare name or the company folder lands in it twice.
+    const name = baseName(path);
+    this.log(`Offline and waiting on new content -> playing ${name} from disk`);
+    this.d.controller.playLocalFallback(name);
   }
 
   // ----------------------------------------------------------------- schedule
@@ -294,6 +327,15 @@ export class SignageHost {
 
     this.log(summary(report));
     await this.refreshLocalSnapshot();
+
+    // Storage and sync health, so the portal can warn about a screen that cannot fit its
+    // content. Not awaited: SignagePlayerActivity.onComplete fires this off and moves on, and
+    // nothing in the app depends on the reply. Skipped while offline -- the Java sends it
+    // regardless and lets Volley fail, but this host's rule is that an offline screen makes no
+    // requests at all, and a report nobody can receive is not worth breaking that for.
+    if (this.d.isOnline()) {
+      void reportStorageStatus(this.sessionId, report, this.d.doFetch, this.d.env);
+    }
 
     // Playlist content is downloaded and would survive a power cut -> tell the backend, which
     // has no other way of knowing this screen has caught up with an edit made in the portal.

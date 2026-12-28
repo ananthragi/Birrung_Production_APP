@@ -1,7 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  interpretLoginResponse, saysNoPlay, extractJson, signIn, signOut,
+  deviceTimeZone, interpretLoginResponse, saysNoPlay, extractJson, signIn, signOut,
   INVALID_CODE_MESSAGE, OFFLINE_MESSAGE,
 } from '../loginApi.ts';
 import { SANDBOX } from '../config.ts';
@@ -11,7 +11,9 @@ const CODE = '77@ghi7';
 describe('reading the login reply', () => {
   test('status 1 is a sign-in', () => {
     const r = interpretLoginResponse('{"status":"1","data":[]}', CODE);
-    assert.deepEqual(r, { ok: true, code: CODE, noContent: false });
+    assert.deepEqual(r, {
+      ok: true, code: CODE, noContent: false, scheduleJson: '{"data":[]}', mqttUrl: '',
+    });
   });
 
   test('status as a number counts too', () => {
@@ -30,7 +32,9 @@ describe('reading the login reply', () => {
   test('"No Play Found" signs the screen in and flags it as empty', () => {
     // A valid screen with nothing scheduled yet. Rejecting this was a real bug on Android.
     const r = interpretLoginResponse('{"error":"No Play Found"}', CODE);
-    assert.deepEqual(r, { ok: true, code: CODE, noContent: true });
+    assert.deepEqual(r, {
+      ok: true, code: CODE, noContent: true, scheduleJson: '{"data":[]}', mqttUrl: '',
+    });
   });
 
   test('a failure arriving as HTTP 200 is still a failure', () => {
@@ -116,7 +120,7 @@ describe('the network calls', () => {
     });
     assert.equal(seenType, 'application/x-www-form-urlencoded');
     assert.notEqual(seenBody, '');
-    assert.equal(seenBody, 'sessioId=77%40ghi7');
+    assert.ok(seenBody.startsWith('sessioId=77%40ghi7'), seenBody);
     assert.equal(field(seenBody, 'sessioId'), CODE);
   });
 
@@ -135,5 +139,49 @@ describe('the network calls', () => {
     assert.equal(seenField, CODE);
     // A screen with no internet must still be able to sign out locally.
     await signOut(CODE, SANDBOX, async () => { throw new Error('offline'); });
+  });
+});
+
+describe('what the login reply leaves behind', () => {
+  test('the schedule is kept, so a screen that goes offline straight after activation plays', () => {
+    const body = '{"status":"1","data":[{"id":"1"}],"MQTT_URL":"wss://mqtt.example/ws"}';
+    const r = interpretLoginResponse(body, CODE);
+    assert.equal(r.ok, true);
+    assert.equal(r.ok === true && r.scheduleJson, '{"data":[{"id":"1"}]}');
+    assert.equal(r.ok === true && r.mqttUrl, 'wss://mqtt.example/ws');
+  });
+
+  test('special sessions are bundled with the regular ones, not dropped', () => {
+    const body = '{"status":"1","data":[{"id":"1"}],"futured_sessions":[{"id":"x"}]}';
+    const r = interpretLoginResponse(body, CODE);
+    assert.equal(
+      r.ok === true && r.scheduleJson,
+      '{"data":[{"id":"1"}],"futured_sessions":[{"id":"x"}]}',
+    );
+  });
+
+  test('a reply with no data array keeps nothing, rather than storing an empty schedule', () => {
+    // Blanking a working screen because one reply omitted the array would be far worse than
+    // waiting for the next refresh.
+    const r = interpretLoginResponse('{"status":"1"}', CODE);
+    assert.equal(r.ok === true && r.scheduleJson, '');
+  });
+});
+
+describe('the time zone sent with a sign-in', () => {
+  test('rides along, because sessions run on the screen\'s local clock', async () => {
+    let seen: unknown = null;
+    await signIn(CODE, SANDBOX, async (_url, init) => {
+      seen = field(init.body, 'time_zone');
+      return { text: async () => '{"status":"1"}' };
+    });
+
+    const zone = deviceTimeZone();
+    if (zone === '') {
+      assert.equal(seen, null, 'no Intl data -> the field is left off rather than guessed');
+    } else {
+      assert.equal(seen, zone);
+      assert.ok(zone.includes('/') || zone === 'UTC', `${zone} is not an IANA identifier`);
+    }
   });
 });

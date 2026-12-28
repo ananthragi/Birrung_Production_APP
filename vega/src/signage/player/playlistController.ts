@@ -80,6 +80,15 @@ export interface ControllerCallback {
   onLowBandwidth(): void;
   /** Tell the host whether a video is being streamed, so the speed monitor can probe it. */
   onStreamingModeChanged(streaming: boolean, probeUrl: string): void;
+  /**
+   * Scheduled content is not on disk yet and nothing is playing.
+   *
+   * The host decides what to show, exactly as SignagePlayerActivity.onWaitingForContent does:
+   * online, the loader this has already asked for is right, because the file is on its way.
+   * Offline, it is not -- the right thing is whatever is already on disk, and only a screen
+   * with nothing at all on it should show the offline image.
+   */
+  onWaitingForContent(): void;
 }
 
 export class PlaylistController {
@@ -204,7 +213,30 @@ export class PlaylistController {
       this.hideWeb();
       this.surface = { kind: 'none' };
       this.emit('loader');
+      // The loader is only right while the file is actually on its way. Offline it is a lie,
+      // and a screen that sits on it is a screen showing nothing all evening.
+      this.cb.onWaitingForContent();
     }
+  }
+
+  /**
+   * Show the offline screen: no internet AND nothing on disk worth showing. Same state the
+   * web/YouTube branch above falls into, exposed so the host can reach it from
+   * onWaitingForContent when there is no local file to fall back to.
+   *
+   * Mirrors SignagePlayerActivity.showNoInternet().
+   */
+  showOffline(): void {
+    if (this.released) return;
+    this.running = false;
+    this.currentSignature = '';
+    this.waitingSignature = '';
+    this.fallbackFileName = '';
+    this.cancelAdvance();
+    this.hideWeb();
+    this.showHolding = false;
+    this.surface = { kind: 'none' };
+    this.emit('offline');
   }
 
   /**

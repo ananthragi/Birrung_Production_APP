@@ -11,6 +11,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { PlaylistController } from '../signage/player/playlistController.ts';
+import { type PlayerState, surfaceKey } from '../signage/player/playerState.ts';
 import { PlaylistManifestStore } from '../signage/playlist/playlistManifestStore.ts';
 import {
   BASE_RETRY_MS, CONTENT_ERROR_GAP_MS, CONTENT_POLL_MS, MAX_RETRY_MS, MIN_REFRESH_GAP_MS,
@@ -50,6 +51,7 @@ class Harness {
   readonly revoked: string[] = [];
   readonly progress: number[] = [];
   readonly posted: string[] = [];
+  readonly states: PlayerState[] = [];
 
   online = true;
   /** Successive replies for getMQTTscreens; the last one repeats. */
@@ -109,10 +111,13 @@ class Harness {
         isOnline: () => this.online,
       },
       {
-        onState: () => {},
+        onState: st => this.states.push(st),
         onContentError: () => {},
         onLowBandwidth: () => {},
         onStreamingModeChanged: () => {},
+        onWaitingForContent: () => {
+          void host.onWaitingForContent();
+        },
       },
       this.timers,
     );
@@ -447,5 +452,89 @@ describe('shutting down', () => {
     h.host.stop();
     h.timers.advance(10 * 60_000);
     assert.equal(h.timers.pendingCount, 0);
+  });
+});
+
+/** Some of what the host does is fired as a floating promise; let those settle. */
+async function flush(): Promise<void> {
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+}
+
+describe('offline while newly scheduled content is still missing', () => {
+  test('a file already on disk keeps playing instead of a loader', async () => {
+    const h = await harness();
+    h.online = false;
+    h.seedVideo('old-clip.mp4'); // left over from a previous session
+    await h.host.start(SESSION);
+    await flush();
+
+    assert.equal(h.controller.isPlaying(), true, 'the screen is showing something');
+    assert.equal(h.controller.getCurrentFileName(), 'old-clip.mp4');
+    assert.notEqual(h.states.at(-1)!.overlay, 'loader', 'and not sitting on a spinner');
+  });
+
+  test('the fallback path is the file itself, not the company folder twice', async () => {
+    const h = await harness();
+    h.online = false;
+    h.seedVideo('old-clip.mp4');
+    await h.host.start(SESSION);
+    await flush();
+
+    assert.equal(surfaceKey(h.states.at(-1)!.surface), 'video:/data/Birrung/old-clip.mp4');
+  });
+
+  test('with nothing on disk it shows the offline screen, not a spinner', async () => {
+    const h = await harness();
+    h.online = false;
+    await h.host.start(SESSION);
+    await flush();
+
+    assert.equal(h.states.at(-1)!.overlay, 'offline');
+    assert.equal(h.controller.isPlaying(), false);
+  });
+
+  test('ONLINE the loader stays: the file genuinely is on its way', async () => {
+    const h = await harness();
+    h.seedVideo('old-clip.mp4');
+    await h.host.start(SESSION);
+    await flush();
+
+    const fellBack = h.states.some(st => surfaceKey(st.surface).includes('old-clip.mp4'));
+    assert.equal(fellBack, false, 'an online screen must wait for the real content');
+  });
+
+  test('stopping the host stops the fallback too', async () => {
+    const h = await harness();
+    h.online = false;
+    h.seedVideo('old-clip.mp4');
+    await h.host.start(SESSION);
+    await flush();
+    h.host.stop();
+
+    assert.equal(h.controller.isPlaying(), false);
+  });
+});
+
+describe('storage health', () => {
+  test('is reported to the portal after every sync', async () => {
+    const h = await harness();
+    h.serves(VIDEO_URL);
+    await h.host.start(SESSION);
+    await flush();
+
+    assert.ok(
+      h.posted.some(u => u.includes('getScreenStatus')),
+      'the dashboard has no other way to learn a screen cannot fit its content: '
+        + h.posted.join(' | '),
+    );
+  });
+
+  test('is not reported while offline, which would be a request that cannot land', async () => {
+    const h = await harness();
+    h.online = false;
+    await h.host.start(SESSION);
+    await flush();
+
+    assert.equal(h.posted.some(u => u.includes('getScreenStatus')), false);
   });
 });

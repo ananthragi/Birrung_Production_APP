@@ -28,6 +28,7 @@ class Harness {
 
   local = new Set<string>();
   online = true;
+  waitingForContentCalls = 0;
   readonly controller: PlaylistController;
 
   constructor() {
@@ -45,6 +46,9 @@ class Harness {
           this.lowBandwidthCalls++;
         },
         onStreamingModeChanged: (on, url) => this.streaming.push({ on, url }),
+        onWaitingForContent: () => {
+          this.waitingForContentCalls++;
+        },
       },
       this.timers,
     );

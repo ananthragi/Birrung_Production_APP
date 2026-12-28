@@ -30,9 +30,8 @@ import { NetworkSpeedMonitor, type Reading, isLowSpeed } from '../signage/net/ne
 import { NetworkReporter } from '../signage/net/networkReporter.ts';
 import { isOnline as linkIsOnline, keplerTransport, watchConnectivity }
   from '../signage/net/keplerNetInfo.ts';
-import { SessionStatusManager } from '../signage/status/sessionStatusManager.ts';
-import { kvStatusStore } from '../signage/status/kvStatusStore.ts';
-import { loginStatusApi } from '../signage/status/loginStatusApi.ts';
+import { type SessionStatusManager } from '../signage/status/sessionStatusManager.ts';
+import { sessionStatus } from '../signage/status/sessionStatus.ts';
 import { SignagePlayerScreen } from './SignagePlayerScreen.tsx';
 
 /** Set to true on a sandbox build to show the speed readout in the corner. */
@@ -56,6 +55,8 @@ export function SignageContainer(props: SignageContainerProps): React.JSX.Elemen
   const [reading, setReading] = useState<Reading | undefined>(undefined);
   const [low, setLow] = useState(false);
   const [askingToLogout, setAskingToLogout] = useState(false);
+  // Real download progress for the file the screen is waiting on; -1 until a size is known.
+  const [percent, setPercent] = useState(-1);
 
   // Mutable, and read from callbacks that outlive a render, so refs rather than state.
   const online = useRef(true);
@@ -97,6 +98,7 @@ export function SignageContainer(props: SignageContainerProps): React.JSX.Elemen
           onContentError: () => { void host.current?.onContentError(); },
           onLowBandwidth: () => { void host.current?.runSync(); },
           onStreamingModeChanged: streaming => monitor.current?.setStreaming(streaming),
+          onWaitingForContent: () => { void host.current?.onWaitingForContent(); },
         },
       );
       controller.current = player;
@@ -109,7 +111,7 @@ export function SignageContainer(props: SignageContainerProps): React.JSX.Elemen
           isOnline: () => online.current,
         },
         {
-          onProgress: () => { /* the overlay shows a file at a time; see the storage notes */ },
+          onProgress: p => { if (!cancelled) setPercent(p); },
           onRevoked: reason => props.onRevoked(reason),
         },
       );
@@ -117,10 +119,7 @@ export function SignageContainer(props: SignageContainerProps): React.JSX.Elemen
 
       // The sign-in is told to the server here rather than on the login screen, so a screen
       // that was already activated before this build still announces itself on every start.
-      const statusManager = new SessionStatusManager(
-        kvStatusStore(asyncKeyValueStore('sessionStatus')),
-        loginStatusApi(doFetch, CURRENT),
-      );
+      const statusManager = sessionStatus();
       status.current = statusManager;
       void statusManager.recordLogin(props.sessionId);
 
@@ -177,6 +176,12 @@ export function SignageContainer(props: SignageContainerProps): React.JSX.Elemen
       controller.current?.release();
     };
   }, [props.sessionId]);
+
+  // Once no loader is up, the last percentage is stale: drop it so the next download starts
+  // from an honest indeterminate spinner rather than resuming at the previous file's 100%.
+  useEffect(() => {
+    if (state.overlay !== 'loader' && state.overlay !== 'updating') setPercent(-1);
+  }, [state.overlay]);
 
   // The splash must come down even if the first pass above threw, or a screen that cannot
   // reach its backend sits on the splash for ever with nothing on it to explain why.
@@ -265,6 +270,7 @@ export function SignageContainer(props: SignageContainerProps): React.JSX.Elemen
       <SignagePlayerScreen
         state={state}
         webPageUri={webPageUri}
+        downloadPercent={percent}
         lowSpeed={low}
         reading={reading}
         onFirstFrame={() => controller.current?.onVideoFirstFrame()}

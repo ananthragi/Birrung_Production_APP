@@ -7,6 +7,7 @@
  */
 
 import type { EnvironmentConfig } from './config.ts';
+import { bundleSchedule } from './signage/model/contentSchedule.ts';
 
 export interface LoginSuccess {
   readonly ok: true;
@@ -17,6 +18,18 @@ export interface LoginSuccess {
    * failure is the bug that was fixed on Android in December.
    */
   readonly noContent: boolean;
+  /**
+   * The schedule the reply carried, already in the stored shape (data + futured_sessions).
+   *
+   * Android writes this to schedule_json before leaving the login screen. Keeping it matters
+   * for exactly one case, and it is a case that happens: a screen activated on a flaky link
+   * that loses the connection immediately afterwards. With the schedule stored it starts
+   * playing from disk; without it the player opens with nothing and has to wait for a refresh
+   * that may not come for hours.
+   */
+  readonly scheduleJson: string;
+  /** The reply's MQTT_URL. Nothing on Vega subscribes to it; stored for parity and support. */
+  readonly mqttUrl: string;
 }
 
 export interface LoginFailure {
@@ -87,14 +100,29 @@ export function interpretLoginResponse(body: string, code: string): LoginResult 
   const json = extractJson(body);
   if (json === null) return { ok: false, message: INVALID_CODE_MESSAGE };
 
-  if (succeeded(json)) return { ok: true, code, noContent: false };
+  if (succeeded(json)) {
+    // Special one-off sessions ride alongside the regular schedule and are stored together,
+    // so a screen that restarts offline still knows about a date-pinned session ahead of it.
+    const data = Array.isArray(json.data) ? JSON.stringify(json.data) : '';
+    const futured = Array.isArray(json.futured_sessions) ? json.futured_sessions : null;
+    return {
+      ok: true,
+      code,
+      noContent: false,
+      scheduleJson: data === '' ? '' : bundleSchedule(data, futured),
+      mqttUrl: typeof json.MQTT_URL === 'string' ? json.MQTT_URL : '',
+    };
+  }
 
   // Not a success flag, but "no play found" means the screen exists and simply has
   // nothing on it yet. Checked only on this endpoint: the refresh endpoint answers the
   // same way for a code that never existed, so trusting it there would sign in any
   // well-formed guess.
   if (saysNoPlay(json.error) || saysNoPlay(json.message)) {
-    return { ok: true, code, noContent: true };
+    // An empty schedule in the ordinary shape, as the Java stores it: a restart before any
+    // content exists then shows the same "no content" screen rather than replaying whatever
+    // this screen happened to be holding last time.
+    return { ok: true, code, noContent: true, scheduleJson: bundleSchedule('[]', null), mqttUrl: '' };
   }
 
   const message = firstMessage(json);
@@ -136,6 +164,26 @@ function formBody(fields: Record<string, string>): string {
 const FORM_HEADERS = { 'Content-Type': 'application/x-www-form-urlencoded' };
 
 /**
+ * The screen's own time zone as an IANA identifier, e.g. "Australia/Sydney".
+ *
+ * Sessions are scheduled against the screen's LOCAL clock, so the backend has to know which
+ * zone that clock is in -- a clock reading alone cannot tell this screen apart from one in
+ * another state showing the same digits. The identifier carries daylight saving with it,
+ * which a fixed offset like "+11:00" would not: the same screen is "+10:00" in winter.
+ *
+ * Returns '' if the runtime has no Intl data, in which case the field is simply left off and
+ * the backend falls back to whatever it did before -- never a wrong zone.
+ */
+export function deviceTimeZone(): string {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return typeof zone === 'string' ? zone : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
  * Signs a screen in.
  *
  * Note the parameter is spelled "sessioId" -- that is the backend's spelling on this
@@ -148,10 +196,13 @@ export async function signIn(
   doFetch: FetchLike,
 ): Promise<LoginResult> {
   try {
+    const zone = deviceTimeZone();
+    const fields: Record<string, string> = { sessioId: code };
+    if (zone !== '') fields.time_zone = zone;
     const response = await doFetch(env.baseUrl + 'apklogin', {
       method: 'POST',
       headers: FORM_HEADERS,
-      body: formBody({ sessioId: code }),
+      body: formBody(fields),
     });
     return interpretLoginResponse(await response.text(), code);
   } catch {

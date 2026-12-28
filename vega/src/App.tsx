@@ -5,7 +5,7 @@ import {
   useHideSplashScreenCallback,
   usePreventHideSplashScreen,
 } from '@amazon-devices/react-native-kepler';
-import { LoginScreen } from './screens/LoginScreen.tsx';
+import { LoginContainer } from './screens/LoginContainer.tsx';
 import { SignageContainer } from './screens/SignageContainer.tsx';
 import { clearCode, loadCode, saveCode } from './platform/storage.ts';
 import { COLORS, sdp } from './ui/scale.ts';
@@ -62,7 +62,7 @@ export const App = () => {
 
   if (phase.at === 'login') {
     return (
-      <LoginScreen
+      <LoginContainer
         onReady={hideSplash}
         onSignedIn={(code, noContent) => {
           void saveCode(code);

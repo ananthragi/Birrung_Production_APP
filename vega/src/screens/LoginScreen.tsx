@@ -24,13 +24,28 @@ import { FocusManager } from '@amazon-devices/react-native-kepler';
 
 import { isWellFormed, normalise } from '../activation.ts';
 import { CURRENT } from '../config.ts';
-import { INVALID_CODE_MESSAGE, signIn } from '../loginApi.ts';
+import { INVALID_CODE_MESSAGE, type LoginSuccess, signIn } from '../loginApi.ts';
 import { LowSpeedIndicator } from '../signage/net/LowSpeedIndicator.tsx';
+import { sessionStatus } from '../signage/status/sessionStatus.ts';
 import { COLORS, sdpFor } from '../ui/scale.ts';
+
+/** LoginActivity's wording, unchanged: the installer gets the same sentence on both apps. */
+export const PENDING_LOGOUT_MESSAGE =
+  'Finishing your previous sign out. Please check your internet connection and try again.';
+
+/** R.string.noInternet, shown when Submit is pressed with no connection. */
+export const NO_INTERNET_MESSAGE = 'No Internet';
+
+/** R.string.offline_configure_wifi. */
+const OFFLINE_MESSAGE = 'System is currently offline';
+
+/** R.string.back_online, and LoginActivity's BACK_ONLINE_MS. */
+const BACK_ONLINE_MESSAGE = 'Back online';
+const BACK_ONLINE_MS = 3_000;
 
 export interface LoginScreenProps {
   readonly onReady: () => void;
-  readonly onSignedIn: (code: string, noContent: boolean) => void;
+  readonly onSignedIn: (result: LoginSuccess) => void;
   /** Whether the screen can currently reach the internet, for the offline guidance. */
   readonly online?: boolean;
   /**
@@ -53,6 +68,23 @@ export function LoginScreen(props: LoginScreenProps): React.JSX.Element {
   const inputRef = useRef<TextInput | null>(null);
 
   const online = props.online ?? true;
+
+  // The connection is only ever called out when it is a problem, or when it has just been
+  // fixed -- there is no standing "Online" badge. updateConnectivity(), in one hook.
+  const [backOnline, setBackOnline] = useState(false);
+  const wasOffline = useRef(false);
+  useEffect(() => {
+    if (!online) {
+      wasOffline.current = true;
+      setBackOnline(false);
+      return;
+    }
+    if (!wasOffline.current) return;
+    wasOffline.current = false;
+    setBackOnline(true);
+    const t = setTimeout(() => setBackOnline(false), BACK_ONLINE_MS);
+    return () => clearTimeout(t);
+  }, [online]);
 
   // Nothing else is loading on this screen, so the splash can go as soon as it draws.
   useEffect(() => {
@@ -81,11 +113,29 @@ export function LoginScreen(props: LoginScreenProps): React.JSX.Element {
       setError(INVALID_CODE_MESSAGE);
       return;
     }
+    if (!online) {
+      // LoginActivity's Toast, inline: there is no point sending a request that cannot land,
+      // and "No Internet" is a far clearer answer than a timeout several seconds later.
+      setError(NO_INTERNET_MESSAGE);
+      return;
+    }
     setBusy(true);
     setError('');
+
+    // A sign-out made while offline may still be sitting in the queue. The server has to hear
+    // about it BEFORE this login, or it still believes the old session is live and answers
+    // "already logged in" -- a screen that then cannot be activated at all. Ported from
+    // LoginActivity's whenSafeToLogin gate, message included.
+    const clear = await sessionStatus().safeToLogin();
+    if (!clear) {
+      setBusy(false);
+      setError(PENDING_LOGOUT_MESSAGE);
+      return;
+    }
+
     const result = await signIn(entered, CURRENT, (url, init) => fetch(url, init));
     setBusy(false);
-    if (result.ok) props.onSignedIn(result.code, result.noContent);
+    if (result.ok) props.onSignedIn(result);
     else setError(result.message);
   }
 
@@ -140,16 +190,21 @@ export function LoginScreen(props: LoginScreenProps): React.JSX.Element {
             </View>
           )}
 
-          {!online && (
-            <Text style={styles.offlineMessage}>
-              This screen is not connected. Configure Wi-Fi in the device settings, then try again.
-            </Text>
-          )}
+          {!online && <Text style={styles.offlineMessage}>{OFFLINE_MESSAGE}</Text>}
         </View>
       </View>
 
+      {/* The green strip along the bottom edge, up for three seconds once the connection
+          comes back. It shares that edge with the low-speed icon, so the icon stands down
+          while it is up rather than the two drawing over each other. */}
+      {backOnline && (
+        <View style={styles.backOnlineStrip}>
+          <Text style={styles.backOnlineText}>{BACK_ONLINE_MESSAGE}</Text>
+        </View>
+      )}
+
       {/* The same corner icon the player draws, as layout-land/activity_login2.xml has it. */}
-      <LowSpeedIndicator low={props.lowSpeed === true} />
+      <LowSpeedIndicator low={props.lowSpeed === true && !backOnline} />
     </ImageBackground>
   );
 }
@@ -230,6 +285,19 @@ function makeStyles(sdp: (n: number) => number) {
       fontWeight: 'bold',
     },
     errorText: { flex: 1, color: COLORS.errorText, fontSize: sdp(7), fontWeight: 'bold' },
+
+    // layout-land/activity_login2.xml: match_parent, bottom, #1E8E3E, 4sdp padding, 8sdp bold.
+    backOnlineStrip: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      bottom: 0,
+      backgroundColor: COLORS.backOnline,
+      padding: sdp(4),
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    backOnlineText: { color: COLORS.white, fontSize: sdp(8), fontWeight: 'bold' },
 
     offlineMessage: {
       marginTop: sdp(4),
