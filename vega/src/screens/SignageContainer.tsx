@@ -14,6 +14,7 @@ import { useEffect, useRef, useState } from 'react';
 import { BackHandler, StyleSheet, View } from 'react-native';
 
 import { BUILD_LABEL, CURRENT } from '../config.ts';
+import { contentUrl } from '../activation.ts';
 import { signOut } from '../loginApi.ts';
 import { LogoutDialog } from '../components/LogoutDialog.tsx';
 import { keplerFs } from '../signage/storage/keplerFs.ts';
@@ -92,6 +93,7 @@ export function SignageContainer(props: SignageContainerProps): React.JSX.Elemen
           isLocal: name => host.current?.isLocal(name) ?? false,
           localPath: name => joinPath(storage.companyDir, name),
           isOnline: () => online.current,
+          sessionPageUrl: () => contentUrl(props.sessionId, CURRENT),
         },
         {
           onState: s => { if (!cancelled) setState(s); },

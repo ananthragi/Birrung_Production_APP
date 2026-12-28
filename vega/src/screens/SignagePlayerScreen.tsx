@@ -51,6 +51,11 @@ export function SignagePlayerScreen(props: SignagePlayerScreenProps): React.JSX.
 
   // showDownloadProgress's guard: a negative percent means nothing is known about the size,
   // so the indicators are left as they are rather than shown at a made-up figure.
+  // Which artwork the two full-screen states are using. Stepped down by onError only, so a
+  // decode that fails once is not retried on every render.
+  const [noContentArt, setNoContentArt] = React.useState(true);
+  const [offlineArt, setOfflineArt] = React.useState(true);
+
   const raw = props.downloadPercent ?? -1;
   const known = raw >= 0;
   const percent = Math.max(0, Math.min(100, Math.round(raw)));
@@ -130,16 +135,48 @@ export function SignagePlayerScreen(props: SignagePlayerScreenProps): React.JSX.
         </View>
       )}
 
+      {/* Outside every configured session: the client's own full-screen "no content"
+          artwork, as showNoSession() draws drawable/no_content.
+
+          VEGA DIVERGENCE: Android loads that file as an animated GIF through Glide. React
+          Native animates GIFs on Android and iOS only, so this is its first frame. Same
+          artwork, no motion. The words below are the fallback for a screen that cannot
+          decode even that. */}
       {overlay === 'no-content' && (
-        <View style={styles.overlay}>
-          <Text style={styles.overlayText}>No content configured at this time</Text>
+        <View style={styles.imageScreen}>
+          {noContentArt ? (
+            <Image
+              source={require('../assets/no-content.png')}
+              style={styles.fill}
+              resizeMode="contain"
+              onError={() => setNoContentArt(false)}
+            />
+          ) : (
+            <Text style={styles.screenText}>No content configured at this time</Text>
+          )}
         </View>
       )}
 
+      {/* Offline with nothing playable on disk: the client's branded "I'M OFFLINE" image on
+          white, exactly as showNoInternet() prefers it, with the Java's own text fallback. */}
       {overlay === 'offline' && (
-        <View style={styles.overlay}>
-          <Text style={styles.overlayTitle}>I'm offline</Text>
-          <Text style={styles.overlayText}>Check this screen's internet connection</Text>
+        <View style={styles.imageScreen}>
+          {offlineArt ? (
+            <Image
+              source={require('../assets/offline.png')}
+              style={styles.fill}
+              resizeMode="contain"
+              onError={() => setOfflineArt(false)}
+            />
+          ) : (
+            <>
+              <Text style={styles.screenTitle}>No Internet Connection</Text>
+              <Text style={styles.screenText}>
+                Content is not available on this device yet.
+                Please connect to the internet to download content.
+              </Text>
+            </>
+          )}
         </View>
       )}
       <LowSpeedIndicator low={props.lowSpeed === true} reading={props.reading} />
@@ -150,6 +187,14 @@ export function SignagePlayerScreen(props: SignagePlayerScreenProps): React.JSX.
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#000000' },
   fill: StyleSheet.absoluteFillObject,
+  // The Java draws both of these on the window's white background, not on the player's black.
+  imageScreen: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
   overlay: {
     ...StyleSheet.absoluteFillObject,
     alignItems: 'center',
@@ -157,6 +202,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#000000',
   },
   overlayTitle: { color: '#FFFFFF', fontSize: 44, fontWeight: 'bold', marginBottom: 12 },
+  // The same two lines for a screen that has no artwork bundled -- dark, because the
+  // full-screen states above are drawn on white rather than over the player's black.
+  screenTitle: { color: '#212121', fontSize: 44, fontWeight: 'bold', marginBottom: 12, textAlign: 'center' },
+  screenText: { color: '#555555', fontSize: 20, marginTop: 16, textAlign: 'center' },
   overlayText: { color: '#FFFFFF', fontSize: 20, marginTop: 16 },
   cornerHint: {
     position: 'absolute',

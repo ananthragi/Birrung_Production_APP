@@ -28,6 +28,7 @@ class Harness {
 
   local = new Set<string>();
   online = true;
+  sessionPage = '';
   waitingForContentCalls = 0;
   readonly controller: PlaylistController;
 
@@ -36,6 +37,7 @@ class Harness {
       isLocal: name => this.local.has(name),
       localPath: name => `/data/Birrung/${name}`,
       isOnline: () => this.online,
+      sessionPageUrl: () => this.sessionPage,
     };
     this.controller = new PlaylistController(
       env,
@@ -602,5 +604,121 @@ describe('PDF, which Vega cannot render', () => {
     h.controller.onSurfaceUnsupported();
     h.timers.advance(2000);
     assert.equal((h.surface as { source: string }).source, `/data/Birrung/${localName(pic)}`);
+  });
+});
+
+describe('the session page: YouTube, PDF and PowerPoint', () => {
+  const PAGE = 'https://sandbox.birrung.com.au/vlf9';
+  const pdf = (id: string): MediaFile =>
+    makeMediaFile(id, 'pdf', `https://x/${id}.pdf`, 100, '', 0, 0);
+  const ppt = (id: string): MediaFile =>
+    makeMediaFile(id, 'ppt', `https://x/${id}.pptx`, 100, '', 0, 0);
+
+  function on(): Harness {
+    const h = new Harness();
+    h.sessionPage = PAGE;
+    return h;
+  }
+
+  for (const [label, file] of [
+    ['a YouTube link', youtube('y')],
+    ['a PDF', pdf('d')],
+    ['a PowerPoint', ppt('s')],
+  ] as [string, MediaFile][]) {
+    test(`${label} sends the whole session to this screen's own page`, () => {
+      const h = on();
+      h.controller.setPlaylist(list([file]));
+
+      assert.equal(h.surface.kind, 'web');
+      assert.equal((h.surface as { url: string }).url, PAGE);
+      assert.equal(h.state.overlay, 'none');
+      // Not the YouTube wrapper: the page plays the schedule itself.
+      assert.equal((h.surface as { youTubeId: string }).youTubeId, '');
+    });
+  }
+
+  test('one unrenderable item is enough -- a mixed session goes to the page too', () => {
+    const h = on();
+    const picture = img('a');
+    h.markLocal(picture);
+
+    h.controller.setPlaylist(list([picture, pdf('d')]));
+
+    assert.equal(h.surface.kind, 'web');
+    assert.equal((h.surface as { url: string }).url, PAGE);
+  });
+
+  test('images and videos are untouched: they still play from disk', () => {
+    const h = on();
+    const v = vid('a');
+    h.markLocal(v);
+
+    h.controller.setPlaylist(list([v]));
+
+    assert.equal(h.surface.kind, 'video', 'a session the device can draw must not go to the page');
+    assert.equal((h.surface as { local: boolean }).local, true);
+  });
+
+  test('a plain web URL keeps its own surface rather than the session page', () => {
+    const h = on();
+    const page = makeMediaFile('w', 'url', 'https://example.com/menu', 0, '', 0, 0);
+
+    h.controller.setPlaylist(list([page]));
+
+    assert.equal(h.surface.kind, 'web');
+    assert.equal((h.surface as { url: string }).url, 'https://example.com/menu');
+  });
+
+  test('the page is not reloaded on every schedule tick, which would restart it', () => {
+    const h = on();
+    h.controller.setPlaylist(list([youtube('y')]));
+    const after = h.states.length;
+
+    for (let i = 0; i < 5; i++) h.controller.setPlaylist(list([youtube('y')]));
+
+    assert.equal(h.states.length, after, 'no further state was emitted, so nothing reloaded');
+  });
+
+  test('offline it shows the offline screen, never a page that cannot load', () => {
+    const h = on();
+    h.online = false;
+
+    h.controller.setPlaylist(list([pdf('d')]));
+
+    assert.equal(h.state.overlay, 'offline');
+    assert.equal(h.surface.kind, 'none');
+    assert.equal(h.controller.isPlaying(), false);
+  });
+
+  test('and it comes back by itself when the connection returns', () => {
+    const h = on();
+    h.online = false;
+    h.controller.setPlaylist(list([pdf('d')]));
+
+    h.online = true;
+    h.controller.setPlaylist(list([pdf('d')]));
+
+    assert.equal(h.surface.kind, 'web');
+    assert.equal((h.surface as { url: string }).url, PAGE);
+  });
+
+  test('a WebView error reloads the page instead of falling through to "no content"', () => {
+    const h = on();
+    h.controller.setPlaylist(list([youtube('y')]));
+
+    h.controller.onPlaybackError();
+    assert.notEqual(h.state.overlay, 'no-content', 'the page IS the session; there is no next item');
+
+    // The next schedule tick puts it back up.
+    h.controller.setPlaylist(list([youtube('y')]));
+    assert.equal(h.surface.kind, 'web');
+    assert.equal((h.surface as { url: string }).url, PAGE);
+  });
+
+  test('with no usable code the switch is off, so nothing loads a broken URL', () => {
+    const h = new Harness();   // sessionPage stays ''
+    h.controller.setPlaylist(list([pdf('d')]));
+
+    assert.notEqual(h.surface.kind, 'web');
   });
 });

@@ -109,6 +109,7 @@ class Harness {
         isLocal: name => host.isLocal(name),
         localPath: name => `/data/Birrung/${name}`,
         isOnline: () => this.online,
+        sessionPageUrl: () => '',
       },
       {
         onState: st => this.states.push(st),

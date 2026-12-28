@@ -62,6 +62,11 @@ export function WebSurface(props: WebSurfaceProps): React.JSX.Element {
       javaScriptEnabled
       domStorageEnabled
       mediaPlaybackRequiresUserAction={false}
+      // NOTE: allowSystemKeyEvents must stay OFF. With it on, the WebView keeps the remote's
+      // keys to itself and Back never reaches BackHandler -- measured on the device: the
+      // sign-out dialog could not be opened over a full-screen page at all. Off, Back opens
+      // the dialog and signing out works, which is the behaviour the venue needs. The page
+      // itself needs no keys.
       onMessage={onMessage}
       onError={() => onError('web surface failed to load')}
     />

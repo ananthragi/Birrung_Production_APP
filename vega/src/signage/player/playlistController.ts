@@ -70,6 +70,19 @@ export interface ControllerEnv {
   /** Absolute device path for a local file name. */
   localPath(localName: string): string;
   isOnline(): boolean;
+  /**
+   * This screen's own page on the Birrung site -- https://<host>/<the part after the "@">.
+   *
+   * A session holding a YouTube link, a PDF or a PowerPoint is handed to that page whole,
+   * because none of the three can be drawn natively on this OS: the SDK has no PDF renderer
+   * and no slide renderer, and a YouTube embed served from file:// is refused by YouTube
+   * itself. That page already plays all of them -- it is what this app showed before the
+   * native player existed.
+   *
+   * Returns '' when there is no usable code, which disables the switch rather than sending
+   * the screen to a broken URL.
+   */
+  sessionPageUrl(): string;
 }
 
 export interface ControllerCallback {
@@ -97,6 +110,8 @@ export class PlaylistController {
   private readonly timers: Timers;
 
   private items: MediaFile[] = [];
+  /** True while the screen is given over to the session page rather than to local files. */
+  private sessionPageActive = false;
   private currentFile: MediaFile | null = null;
   private index = 0;
   private currentPlaylistId = '';
@@ -152,6 +167,15 @@ export class PlaylistController {
     }
 
     const sig = signatureOf(p);
+
+    // The whole session goes to this screen's own page when it holds anything this OS cannot
+    // draw. Checked FIRST, ahead of every download and playability rule below, because those
+    // rules are about files on disk and this content is never played from disk.
+    if (this.needsSessionPage(p)) {
+      this.showSessionPage(sig, p.id);
+      return;
+    }
+    this.sessionPageActive = false;
 
     if (this.hasPlayableItemIn(p.files)) {
       // Content is fully downloaded and verified -> play or switch to it.
@@ -220,6 +244,60 @@ export class PlaylistController {
   }
 
   /**
+   * Whether this session has to be shown as the session page rather than played from disk.
+   *
+   * YouTube, PDF and PowerPoint only. A plain web URL still plays in its own surface, as it
+   * always has, and a session of ordinary images and videos is untouched -- it keeps its
+   * downloads and keeps playing with no internet, which handing it to a page would lose.
+   */
+  private needsSessionPage(p: Playlist): boolean {
+    if (this.env.sessionPageUrl() === '') return false;
+    return p.files.some(f => isYouTube(f) || isPdf(f) || isPpt(f));
+  }
+
+  /**
+   * Give the whole screen to the session page.
+   *
+   * The page needs internet and has nothing cached, so with the connection gone this shows the
+   * offline screen instead -- never a page that cannot load, and never a stuck loader.
+   */
+  private showSessionPage(sig: string, playlistId: string): void {
+    if (!this.env.isOnline()) {
+      this.sessionPageActive = false;
+      this.showOffline();
+      return;
+    }
+
+    const url = this.env.sessionPageUrl();
+    const target = `session:${url}`;
+
+    this.sessionPageActive = true;
+    this.currentSignature = sig;
+    this.waitingSignature = '';
+    this.fallbackFileName = '';
+    this.currentPlaylistId = playlistId;
+    this.currentFile = null;
+    this.items = [];
+    this.index = 0;
+    this.running = true;
+    this.cancelAdvance();
+    this.notifyStreaming(false, '');
+
+    // Already on this page -> leave it alone. Reloading it would restart whatever it is
+    // playing, and the host calls this once a second.
+    if (target === this.loadedWebTarget && this.surface.kind === 'web' && this.overlay === 'none') {
+      return;
+    }
+
+    this.loadedWebTarget = target;
+    this.surface = {
+      kind: 'web', target, url, youTubeId: '', youTubePlaylistId: '', startAtSec: 0,
+    };
+    this.showHolding = false;
+    this.emit('none');
+  }
+
+  /**
    * Show the offline screen: no internet AND nothing on disk worth showing. Same state the
    * web/YouTube branch above falls into, exposed so the host can reach it from
    * onWaitingForContent when there is no local file to fall back to.
@@ -228,6 +306,7 @@ export class PlaylistController {
    */
   showOffline(): void {
     if (this.released) return;
+    this.sessionPageActive = false;
     this.running = false;
     this.currentSignature = '';
     this.waitingSignature = '';
@@ -330,6 +409,13 @@ export class PlaylistController {
   onPlaybackError(): void {
     if (this.released || !this.running) return;
     this.cancelAdvance(); // never tight-loop on a broken file
+
+    if (this.sessionPageActive) {
+      // There is no next item to move on to: the page IS the session. Drop the loaded target
+      // so the next schedule tick reloads it, which is a second away.
+      this.loadedWebTarget = '';
+      return;
+    }
 
     const online = this.env.isOnline();
     const current = this.currentFile;
