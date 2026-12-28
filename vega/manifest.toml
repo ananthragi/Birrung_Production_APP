@@ -25,6 +25,12 @@ id = "/com.amazon.kepler.webview_4@IWebview_4"
 [[needs.module]]
 id = "/com.amazon.kepler.async_storage__async_storage_2@IAsyncStorage__AsyncStorage_1"
 
+# Downloading media to local storage, which is how a screen keeps playing with no internet.
+# Proven on the virtual device before the port began: a file fetched to /data plays back
+# through the hardware h264 decoder with no network involved.
+[[needs.module]]
+id = "/com.amazon.kepler.expo_file_system_2@IExpoFileSystem_0"
+
 [components]
 [[components.interactive]]
 id = "au.com.birrung.tv.vega.main"
