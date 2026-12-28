@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { Image, StyleSheet, View } from 'react-native';
 import {
   useHideSplashScreenCallback,
   usePreventHideSplashScreen,
@@ -8,6 +8,7 @@ import {
 import { LoginScreen } from './screens/LoginScreen.tsx';
 import { PlayerScreen } from './screens/PlayerScreen.tsx';
 import { clearCode, loadCode, saveCode } from './platform/storage.ts';
+import { COLORS, sdp } from './ui/scale.ts';
 
 type Phase =
   | { at: 'starting' }
@@ -45,7 +46,11 @@ export const App = () => {
   if (phase.at === 'starting') {
     return (
       <View style={styles.splash}>
-        <ActivityIndicator size="large" color="#FFFFFF" />
+        <Image
+          source={require('./assets/splash-logo.png')}
+          style={styles.splashLogo}
+          resizeMode="contain"
+        />
       </View>
     );
   }
@@ -75,6 +80,13 @@ export const App = () => {
   );
 };
 
+// drawable/splash_bg.xml: the white window background with drawable/logo_1 centred on it.
 const styles = StyleSheet.create({
-  splash: { flex: 1, backgroundColor: '#0B1F2A', alignItems: 'center', justifyContent: 'center' },
+  splash: {
+    flex: 1,
+    backgroundColor: COLORS.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  splashLogo: { width: sdp(80), height: sdp(80) },
 });

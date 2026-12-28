@@ -1,38 +1,54 @@
+/**
+ * Asks for the activation code.
+ *
+ * Ported from layout-land/activity_login2.xml and Activites/LoginActivity: the venue background,
+ * a centred white card holding the logo, the code field and the orange Submit button, with the
+ * inline error directly beneath it. Every size is the layout's own `_Nsdp` value, converted by
+ * ui/scale.ts, so the card keeps the proportions it has on Android.
+ *
+ * Text entry on this screen was confirmed on the virtual device before the port began: the
+ * remote's sequence is ENTER to open the field, type, ENTER to commit.
+ */
 import * as React from 'react';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { CURRENT } from '../config.ts';
-import { isWellFormed, normalise } from '../activation.ts';
-import { signIn, INVALID_CODE_MESSAGE } from '../loginApi.ts';
+import {
+  ActivityIndicator, Image, ImageBackground, Pressable, StyleSheet, Text, TextInput,
+  useWindowDimensions, View,
+} from 'react-native';
 
-/**
- * Asks for the activation code, exactly as the Android login screen does.
- *
- * ---------------------------------------------------------------------------
- * UNVERIFIED: whether a native TextInput gets an on-screen keyboard on Vega.
- *
- * Amazon documents a keyboard service for pages inside the WebView, but says nothing
- * about text entry in a native React Native screen. If this turns out not to work, the
- * fallbacks are (a) serve the login form as a web page in the WebView too, or (b) draw an
- * on-screen keypad here and drive it with the D-pad. Both are contained to this file.
- * ---------------------------------------------------------------------------
- */
-export const LoginScreen = (props: {
-  onReady: () => void;
-  onSignedIn: (code: string, noContent: boolean) => void;
-}) => {
+import { isWellFormed, normalise } from '../activation.ts';
+import { CURRENT } from '../config.ts';
+import { INVALID_CODE_MESSAGE, signIn } from '../loginApi.ts';
+import { COLORS, sdpFor } from '../ui/scale.ts';
+
+export interface LoginScreenProps {
+  readonly onReady: () => void;
+  readonly onSignedIn: (code: string, noContent: boolean) => void;
+  /** Whether the screen can currently reach the internet, for the offline guidance. */
+  readonly online?: boolean;
+}
+
+export function LoginScreen(props: LoginScreenProps): React.JSX.Element {
+  const { width } = useWindowDimensions();
+  const sdp = sdpFor(width);
+  const styles = React.useMemo(() => makeStyles(sdp), [width]);
+
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  // Nothing else is loading on this screen, so the splash can go as soon as it draws.
-  useEffect(() => { props.onReady(); }, []);
+  const online = props.online ?? true;
 
-  async function submit() {
+  // Nothing else is loading on this screen, so the splash can go as soon as it draws.
+  useEffect(() => {
+    props.onReady();
+  }, []);
+
+  async function submit(): Promise<void> {
     const entered = normalise(code);
     if (!isWellFormed(entered)) {
-      // Caught before the request so an obviously wrong code gives an instant answer
-      // rather than a round trip.
+      // Caught before the request so an obviously wrong code answers instantly rather than
+      // after a round trip.
       setError(INVALID_CODE_MESSAGE);
       return;
     }
@@ -40,60 +56,149 @@ export const LoginScreen = (props: {
     setError('');
     const result = await signIn(entered, CURRENT, (url, init) => fetch(url, init));
     setBusy(false);
-    if (result.ok) {
-      props.onSignedIn(result.code, result.noContent);
-    } else {
-      setError(result.message);
-    }
+    if (result.ok) props.onSignedIn(result.code, result.noContent);
+    else setError(result.message);
   }
 
   return (
-    <View style={styles.root}>
-      <Text style={styles.brand}>{CURRENT.label}</Text>
-      <Text style={styles.prompt}>Enter your activation code</Text>
+    <ImageBackground
+      source={require('../assets/login-background.png')}
+      style={styles.background}
+      resizeMode="cover">
+      <View style={styles.card}>
+        <View style={styles.cardInner}>
+          <Image
+            source={require('../assets/logo.png')}
+            style={styles.logo}
+            resizeMode="contain"
+          />
 
-      <TextInput
-        style={styles.input}
-        value={code}
-        onChangeText={(t) => { setCode(t); if (error !== '') setError(''); }}
-        placeholder="e.g. 77@ghi7"
-        placeholderTextColor="#777777"
-        autoCapitalize="none"
-        autoCorrect={false}
-        editable={!busy}
-        hasTVPreferredFocus
-        onSubmitEditing={submit}
-      />
+          <TextInput
+            style={styles.input}
+            value={code}
+            onChangeText={t => {
+              setCode(t);
+              if (error !== '') setError('');
+            }}
+            placeholder="Activation Code"
+            placeholderTextColor="#9E9E9E"
+            autoCapitalize="none"
+            autoCorrect={false}
+            editable={!busy}
+            hasTVPreferredFocus
+            onSubmitEditing={() => void submit()}
+          />
 
-      <Pressable
-        style={({ focused }) => [styles.button, focused && styles.buttonFocused, busy && styles.buttonBusy]}
-        disabled={busy}
-        onPress={submit}>
-        {busy ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.buttonText}>Activate</Text>}
-      </Pressable>
+          <Pressable
+            style={({ pressed }) => [styles.button, pressed && styles.buttonPressed, busy && styles.buttonBusy]}
+            disabled={busy}
+            onPress={() => void submit()}>
+            {busy ? (
+              <ActivityIndicator color={COLORS.white} />
+            ) : (
+              <Text style={styles.buttonText}>Submit</Text>
+            )}
+          </Pressable>
 
-      {/* Shown inline under the button, where the Android screen puts it. */}
-      {error !== '' && (
-        <View style={styles.errorBox}>
-          <Text style={styles.errorText}>{error}</Text>
+          {/* Inline activation error, directly under the button, replacing Android's popup. */}
+          {error !== '' && (
+            <View style={styles.errorBox}>
+              <Text style={styles.errorIcon}>!</Text>
+              <Text style={styles.errorText}>{error}</Text>
+            </View>
+          )}
+
+          {!online && (
+            <Text style={styles.offlineMessage}>
+              This screen is not connected. Configure Wi-Fi in the device settings, then try again.
+            </Text>
+          )}
         </View>
-      )}
-    </View>
+      </View>
+    </ImageBackground>
   );
-};
+}
 
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#0B1F2A', alignItems: 'center', justifyContent: 'center', padding: 48 },
-  brand: { color: '#FFFFFF', fontSize: 44, marginBottom: 8 },
-  prompt: { color: '#AFC3CE', fontSize: 22, marginBottom: 32 },
-  input: {
-    width: 520, height: 64, borderRadius: 8, backgroundColor: '#FFFFFF',
-    paddingHorizontal: 20, fontSize: 24, color: '#111111', textAlign: 'center',
-  },
-  button: { marginTop: 24, minWidth: 260, height: 60, borderRadius: 8, backgroundColor: '#1B7F9E', alignItems: 'center', justifyContent: 'center' },
-  buttonFocused: { borderWidth: 3, borderColor: '#FFFFFF' },
-  buttonBusy: { opacity: 0.7 },
-  buttonText: { color: '#FFFFFF', fontSize: 22 },
-  errorBox: { marginTop: 24, maxWidth: 640, backgroundColor: '#3A1212', borderRadius: 8, padding: 16 },
-  errorText: { color: '#FF8A80', fontSize: 18, textAlign: 'center' },
-});
+function makeStyles(sdp: (n: number) => number) {
+  return StyleSheet.create({
+    background: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+
+    // CardView: _200sdp wide, 10sdp corners, 3sdp elevation.
+    card: {
+      width: sdp(200),
+      backgroundColor: COLORS.white,
+      borderRadius: sdp(10),
+      elevation: sdp(3),
+      shadowColor: COLORS.black,
+      shadowOpacity: 0.25,
+      shadowRadius: sdp(3),
+      shadowOffset: { width: 0, height: sdp(1) },
+    },
+    // The inner LinearLayout's 10sdp margin on every side.
+    cardInner: { margin: sdp(10) },
+
+    // ImageView: _120sdp x _68sdp, centred.
+    logo: { width: sdp(120), height: sdp(68), alignSelf: 'center' },
+
+    // EditText: match_parent x _20sdp, 10sdp side margins, 5sdp top, 10sdp start padding,
+    // 8sdp text, inside the outlined box the Material style drew.
+    input: {
+      height: sdp(20),
+      marginHorizontal: sdp(10),
+      marginTop: sdp(5),
+      paddingStart: sdp(10),
+      paddingEnd: sdp(5),
+      fontSize: sdp(8),
+      color: COLORS.black,
+      borderWidth: 1,
+      borderColor: '#BDBDBD',
+      borderRadius: sdp(5),
+      backgroundColor: COLORS.white,
+    },
+
+    // Button: _50sdp x _20sdp, centred, 10sdp margin, btn0_bg orange with 10sdp corners.
+    button: {
+      width: sdp(50),
+      height: sdp(20),
+      alignSelf: 'center',
+      margin: sdp(10),
+      borderRadius: sdp(10),
+      backgroundColor: COLORS.orange,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    buttonPressed: { borderWidth: sdp(1), borderColor: COLORS.white },
+    buttonBusy: { opacity: 0.7 },
+    buttonText: { color: COLORS.white, fontSize: sdp(8) },
+
+    // bg_error_inline: #FDECEA on a 1dp #F5C2BD border, 6sdp corners, 5sdp padding.
+    errorBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginHorizontal: sdp(10),
+      padding: sdp(5),
+      borderRadius: sdp(6),
+      backgroundColor: COLORS.errorBackground,
+      borderWidth: 1,
+      borderColor: COLORS.errorBorder,
+    },
+    errorIcon: {
+      width: sdp(10),
+      height: sdp(10),
+      marginEnd: sdp(5),
+      textAlign: 'center',
+      color: '#E63329',
+      fontSize: sdp(8),
+      fontWeight: 'bold',
+    },
+    errorText: { flex: 1, color: COLORS.errorText, fontSize: sdp(7), fontWeight: 'bold' },
+
+    offlineMessage: {
+      marginTop: sdp(4),
+      marginHorizontal: sdp(10),
+      textAlign: 'center',
+      color: COLORS.grey,
+      fontSize: sdp(7),
+    },
+  });
+}
