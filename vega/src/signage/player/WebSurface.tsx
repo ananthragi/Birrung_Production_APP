@@ -29,6 +29,7 @@ import { WebView } from '@amazon-devices/webview';
 import React from 'react';
 import { StyleSheet } from 'react-native';
 
+import { SESSION_PAGE_FULLSCREEN_JS } from './sessionPageFullscreen.ts';
 import { TIME_MESSAGE_PREFIX } from './youTubePage.ts';
 
 export interface WebSurfaceProps {
@@ -62,6 +63,12 @@ export function WebSurface(props: WebSurfaceProps): React.JSX.Element {
       javaScriptEnabled
       domStorageEnabled
       mediaPlaybackRequiresUserAction={false}
+      // The portal's session page ships a browser's furniture: the media sits under the body
+      // background until its orange "Fullscreen" button is clicked, and that button then sits
+      // in the corner of the screen. A television has nothing to click it with, so the end
+      // state is set directly instead. See sessionPageFullscreen.ts; it matches nothing on the
+      // YouTube page this app builds for itself.
+      injectedJavaScriptBeforeContentLoaded={SESSION_PAGE_FULLSCREEN_JS}
       // NOTE: allowSystemKeyEvents must stay OFF. With it on, the WebView keeps the remote's
       // keys to itself and Back never reaches BackHandler -- measured on the device: the
       // sign-out dialog could not be opened over a full-screen page at all. Off, Back opens
