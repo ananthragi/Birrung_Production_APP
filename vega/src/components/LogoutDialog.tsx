@@ -1,49 +1,145 @@
-import * as React from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
-
 /**
  * The sign-out confirmation, shown when Back is pressed during playback.
  *
- * Wording and shape follow the Android dialog so a venue sees the same thing on either
- * platform -- including Cancel taking focus first, so that a stray Back press followed by
- * a stray OK does not sign a working screen out.
+ * Ported from res/layout/exit.xml and showLogoutPopup() in SignagePlayerActivity: a centred
+ * white card, the question, Cancel and Yes side by side, and the build line underneath. Cancel
+ * holds focus first, as `focusedByDefault` gives it on Android, so a stray Back followed by a
+ * stray OK cannot sign a working screen out.
+ *
+ * Sizes are the layout's own dp values rather than sdp, because that layout uses dp: a 1080p
+ * television reports the same 960x540dp on either platform, so the numbers carry across.
+ *
+ * VEGA DIVERGENCE: drawn as an absolutely positioned overlay rather than a Modal. The app owns
+ * the whole screen, so a Modal's own window buys nothing here, and this keeps the dialog clear
+ * of a platform component whose behaviour on this OS is one more thing to find out on a wall.
+ *
+ * VEGA DIVERGENCE: focus is placed with FocusManager rather than `hasTVPreferredFocus`. That
+ * prop is deprecated and Apple-TV-only in this React Native, so it does nothing here -- and on
+ * the device it did nothing visibly bad either: the dialog simply opened with Yes focused, so
+ * one press of OK after a stray Back signed a working screen out. That is the exact accident
+ * `focusedByDefault` on the Android Cancel button exists to prevent, and it is why this now
+ * asks for focus explicitly and makes the card a focus root so the D-pad cannot wander onto
+ * the content playing behind it.
  */
-export function LogoutDialog(props: {
-  visible: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
+import * as React from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Pressable, StyleSheet, Text, View, findNodeHandle } from 'react-native';
+import { FocusManager } from '@amazon-devices/react-native-kepler';
+
+/** btn_cancel_selector and btn_yes_selector: the same grey, the same orange on focus. */
+const BUTTON = '#555555';
+const BUTTON_FOCUSED = '#FF9800';
+
+export interface LogoutDialogProps {
+  readonly visible: boolean;
+  readonly onCancel: () => void;
+  readonly onConfirm: () => void;
+  /** The build line the Android dialog shows during testing. Omitted hides it, as there. */
+  readonly versionInfo?: string;
+}
+
+export function LogoutDialog(props: LogoutDialogProps): React.JSX.Element | null {
+  const cardRef = useRef<View | null>(null);
+  const cancelRef = useRef<View | null>(null);
+
+  useEffect(() => {
+    if (!props.visible) return;
+    // After the frame that mounts them, or there is no native view to hand focus to yet.
+    const t = setTimeout(() => {
+      try {
+        const card = findNodeHandle(cardRef.current);
+        if (card !== null) FocusManager.setFocusRoot(card, true);
+        const cancel = findNodeHandle(cancelRef.current);
+        if (cancel !== null) FocusManager.focus(cancel);
+      } catch (e) {
+        // Worth knowing about, never worth failing over: the dialog is still usable, it just
+        // opens with nothing focused rather than with Cancel focused.
+        console.log('[logout] could not place focus: ' + String(e));
+      }
+    }, 0);
+    return () => clearTimeout(t);
+  }, [props.visible]);
+
+  if (!props.visible) return null;
+
   return (
-    <Modal visible={props.visible} transparent animationType="fade" onRequestClose={props.onCancel}>
-      <View style={styles.backdrop}>
-        <View style={styles.card}>
-          <Text style={styles.title}>Are you sure you want to Logout ?</Text>
-          <View style={styles.row}>
-            <Pressable
-              style={({ focused }) => [styles.button, focused && styles.buttonFocused]}
-              hasTVPreferredFocus
-              onPress={props.onCancel}>
-              <Text style={styles.buttonText}>Cancel</Text>
-            </Pressable>
-            <Pressable
-              style={({ focused }) => [styles.button, styles.confirm, focused && styles.buttonFocused]}
-              onPress={props.onConfirm}>
-              <Text style={styles.buttonText}>Yes</Text>
-            </Pressable>
-          </View>
+    <View style={styles.backdrop}>
+      <View style={styles.card} ref={cardRef}>
+        <Text style={styles.title}>Are you sure you want to Logout?</Text>
+
+        <View style={styles.row}>
+          <DialogButton
+            label="Cancel" onPress={props.onCancel} style={styles.cancel} viewRef={cancelRef} />
+          <DialogButton label="Yes" onPress={props.onConfirm} />
         </View>
+
+        {props.versionInfo !== undefined && props.versionInfo !== '' && (
+          <Text style={styles.versionInfo}>{props.versionInfo}</Text>
+        )}
       </View>
-    </Modal>
+    </View>
+  );
+}
+
+/**
+ * One dialog button.
+ *
+ * Focus is tracked here rather than read from Pressable's style callback: `focused` is not in
+ * the callback's type on this React Native, and onFocus/onBlur say the same thing without
+ * reaching past the types to a property that may or may not be there.
+ */
+function DialogButton(props: {
+  label: string;
+  onPress: () => void;
+  style?: object;
+  viewRef?: React.Ref<View>;
+}): React.JSX.Element {
+  const [focused, setFocused] = useState(false);
+  return (
+    <Pressable
+      ref={props.viewRef}
+      focusable
+      style={[styles.button, props.style, focused && styles.buttonFocused]}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      onPress={props.onPress}>
+      <Text style={styles.buttonText}>{props.label}</Text>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center' },
-  card: { backgroundColor: '#FFFFFF', borderRadius: 12, padding: 32, minWidth: 520 },
-  title: { fontSize: 24, color: '#111111', textAlign: 'center', marginBottom: 28 },
-  row: { flexDirection: 'row', justifyContent: 'center' },
-  button: { paddingVertical: 12, paddingHorizontal: 36, borderRadius: 8, marginHorizontal: 10, backgroundColor: '#555555' },
-  confirm: { backgroundColor: '#C62828' },
-  buttonFocused: { borderWidth: 3, borderColor: '#FFFFFF' },
-  buttonText: { color: '#FFFFFF', fontSize: 20 },
+  backdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  // CardView: 10dp corners, 3sdp elevation, a 20dp inner padding on the column.
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 10,
+    padding: 20,
+    alignItems: 'center',
+    elevation: 6,
+    shadowColor: '#000000',
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+  },
+  title: { fontSize: 18, color: '#000000', textAlign: 'center', marginBottom: 20 },
+  row: { flexDirection: 'row', alignItems: 'center' },
+  // 120dp x 45dp, 6dp corners, 20dp between them.
+  button: {
+    width: 120,
+    height: 45,
+    borderRadius: 6,
+    backgroundColor: BUTTON,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cancel: { marginEnd: 20 },
+  buttonFocused: { backgroundColor: BUTTON_FOCUSED },
+  buttonText: { color: '#FFFFFF', fontSize: 16 },
+  versionInfo: { marginTop: 14, fontSize: 10, color: '#9E9E9E', textAlign: 'center' },
 });

@@ -11,8 +11,11 @@
  */
 import * as React from 'react';
 import { useEffect, useRef, useState } from 'react';
+import { BackHandler, StyleSheet, View } from 'react-native';
 
-import { CURRENT } from '../config.ts';
+import { BUILD_LABEL, CURRENT } from '../config.ts';
+import { signOut } from '../loginApi.ts';
+import { LogoutDialog } from '../components/LogoutDialog.tsx';
 import { keplerFs } from '../signage/storage/keplerFs.ts';
 import { LocalStorageManager } from '../signage/storage/localStorageManager.ts';
 import { ContentSyncManager } from '../signage/sync/contentSyncManager.ts';
@@ -40,6 +43,8 @@ export interface SignageContainerProps {
   readonly onReady: () => void;
   /** The screen was deleted in the portal: drop the stored code and go back to login. */
   readonly onRevoked: (reason: string) => void;
+  /** The installer signed out from the Back-button dialog. */
+  readonly onSignedOut: () => void;
 }
 
 const doFetch = (url: string, init: { method: string; headers: Record<string, string>; body: string }) =>
@@ -50,6 +55,7 @@ export function SignageContainer(props: SignageContainerProps): React.JSX.Elemen
   const [webPageUri, setWebPageUri] = useState('');
   const [reading, setReading] = useState<Reading | undefined>(undefined);
   const [low, setLow] = useState(false);
+  const [askingToLogout, setAskingToLogout] = useState(false);
 
   // Mutable, and read from callbacks that outlive a render, so refs rather than state.
   const online = useRef(true);
@@ -58,6 +64,7 @@ export function SignageContainer(props: SignageContainerProps): React.JSX.Elemen
   const monitor = useRef<NetworkSpeedMonitor | null>(null);
   const reporter = useRef<NetworkReporter | null>(null);
   const readyCalled = useRef(false);
+  const status = useRef<SessionStatusManager | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -110,11 +117,12 @@ export function SignageContainer(props: SignageContainerProps): React.JSX.Elemen
 
       // The sign-in is told to the server here rather than on the login screen, so a screen
       // that was already activated before this build still announces itself on every start.
-      const status = new SessionStatusManager(
+      const statusManager = new SessionStatusManager(
         kvStatusStore(asyncKeyValueStore('sessionStatus')),
         loginStatusApi(doFetch, CURRENT),
       );
-      void status.recordLogin(props.sessionId);
+      status.current = statusManager;
+      void statusManager.recordLogin(props.sessionId);
 
       const monitorDeps = {
         doFetch: (url: string, init: { method: string; headers: Record<string, string>; body?: string }) =>
@@ -148,7 +156,7 @@ export function SignageContainer(props: SignageContainerProps): React.JSX.Elemen
         if (isUp && !was) {
           m.pokeNow();
           void h.onNetworkAvailable();
-          void status.syncNow();
+          void statusManager.syncNow();
         }
         player.refreshAvailability();
       });
@@ -181,6 +189,41 @@ export function SignageContainer(props: SignageContainerProps): React.JSX.Elemen
     }, 4_000);
     return () => clearTimeout(t);
   }, []);
+
+  // Back opens the sign-out confirmation instead of closing the app, and Back again closes
+  // it -- the two halves of what SignagePlayerActivity's OnBackPressedCallback and the
+  // dialog's own key listener do. Returning true says we handled it, which is what stops the
+  // launcher taking the screen back off the venue.
+  useEffect(() => {
+    if (typeof BackHandler?.addEventListener !== 'function') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setAskingToLogout(open => !open);
+      return true;
+    });
+    return () => sub?.remove?.();
+  }, []);
+
+  function confirmLogout(): void {
+    setAskingToLogout(false);
+    const endingSession = props.sessionId;
+
+    // Told to the server first, while the code is still to hand, and never waited on: the
+    // screen must log out whether or not there is any internet. Exactly what the Java does.
+    // Logged on the way out because a sign-out that quietly failed to release the code is
+    // what an installer later sees as a screen that will not sign in again.
+    void signOut(endingSession, CURRENT, doFetch)
+      .then(() => console.log('[logout] screen_logout sent for ' + endingSession))
+      .catch(e => console.log('[logout] screen_logout failed: ' + String(e)));
+
+    // Recorded separately and durably, so a sign-out made offline still reaches the server
+    // when the connection returns -- and before the next sign-in is allowed, or the server
+    // still believes the old session is live and rejects it as "already logged in".
+    void status.current?.recordLogout(endingSession);
+
+    // Everything else -- the host, the probes, the controller -- is stopped by this
+    // component unmounting when the app leaves the playing phase.
+    props.onSignedOut();
+  }
 
   // A YouTube item needs a page to host the iframe in. Vega's WebView takes only a uri -- there
   // is no loadDataWithBaseURL here -- so the page is written to local storage and loaded over
@@ -218,21 +261,34 @@ export function SignageContainer(props: SignageContainerProps): React.JSX.Elemen
   }, [target]);
 
   return (
-    <SignagePlayerScreen
-      state={state}
-      webPageUri={webPageUri}
-      lowSpeed={low}
-      reading={reading}
-      onFirstFrame={() => controller.current?.onVideoFirstFrame()}
-      onEnded={() => controller.current?.onVideoEnded()}
-      onError={detail => {
-        // The controller takes no detail -- it treats every playback failure the same way --
-        // so the reason is logged here, where it is the only record of what actually broke.
-        console.log('[player] ' + detail);
-        controller.current?.onPlaybackError();
-      }}
-      onWebTime={seconds => controller.current?.onWebTime(seconds)}
-      onUnsupported={() => controller.current?.onSurfaceUnsupported()}
-    />
+    <View style={styles.root}>
+      <SignagePlayerScreen
+        state={state}
+        webPageUri={webPageUri}
+        lowSpeed={low}
+        reading={reading}
+        onFirstFrame={() => controller.current?.onVideoFirstFrame()}
+        onEnded={() => controller.current?.onVideoEnded()}
+        onError={detail => {
+          // The controller takes no detail -- it treats every playback failure the same way,
+          // so the reason is logged here, the only record of what actually broke.
+          console.log('[player] ' + detail);
+          controller.current?.onPlaybackError();
+        }}
+        onWebTime={seconds => controller.current?.onWebTime(seconds)}
+        onUnsupported={() => controller.current?.onSurfaceUnsupported()}
+      />
+
+      <LogoutDialog
+        visible={askingToLogout}
+        versionInfo={BUILD_LABEL}
+        onCancel={() => setAskingToLogout(false)}
+        onConfirm={confirmLogout}
+      />
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#000000' },
+});

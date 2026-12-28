@@ -6,15 +6,21 @@
  * inline error directly beneath it. Every size is the layout's own `_Nsdp` value, converted by
  * ui/scale.ts, so the card keeps the proportions it has on Android.
  *
- * Text entry on this screen was confirmed on the virtual device before the port began: the
- * remote's sequence is ENTER to open the field, type, ENTER to commit.
+ * Text entry on this screen uses the remote's sequence: ENTER to open the field, type, ENTER
+ * to commit, then DOWN to Submit.
+ *
+ * VEGA DIVERGENCE: the field is focused with FocusManager rather than `hasTVPreferredFocus`.
+ * That prop is deprecated and Apple-TV-only in this React Native, so on this OS it silently
+ * does nothing -- the screen opened with the field unfocused and the first ENTER went
+ * nowhere, which on a wall-mounted screen looks like a remote that is not working.
  */
 import * as React from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator, Image, ImageBackground, Pressable, StyleSheet, Text, TextInput,
-  useWindowDimensions, View,
+  findNodeHandle, useWindowDimensions, View,
 } from 'react-native';
+import { FocusManager } from '@amazon-devices/react-native-kepler';
 
 import { isWellFormed, normalise } from '../activation.ts';
 import { CURRENT } from '../config.ts';
@@ -43,12 +49,28 @@ export function LoginScreen(props: LoginScreenProps): React.JSX.Element {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [submitFocused, setSubmitFocused] = useState(false);
+  const inputRef = useRef<TextInput | null>(null);
 
   const online = props.online ?? true;
 
   // Nothing else is loading on this screen, so the splash can go as soon as it draws.
   useEffect(() => {
     props.onReady();
+  }, []);
+
+  // The remote should be able to start typing straight away, with no hunting for the field.
+  // After the mounting frame, or there is no native view to hand focus to yet.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      try {
+        const tag = findNodeHandle(inputRef.current);
+        if (tag !== null) FocusManager.focus(tag);
+      } catch (e) {
+        console.log('[login] could not place focus: ' + String(e));
+      }
+    }, 0);
+    return () => clearTimeout(t);
   }, []);
 
   async function submit(): Promise<void> {
@@ -81,6 +103,7 @@ export function LoginScreen(props: LoginScreenProps): React.JSX.Element {
           />
 
           <TextInput
+            ref={inputRef}
             style={styles.input}
             value={code}
             onChangeText={t => {
@@ -92,12 +115,14 @@ export function LoginScreen(props: LoginScreenProps): React.JSX.Element {
             autoCapitalize="none"
             autoCorrect={false}
             editable={!busy}
-            hasTVPreferredFocus
             onSubmitEditing={() => void submit()}
           />
 
           <Pressable
-            style={({ pressed }) => [styles.button, pressed && styles.buttonPressed, busy && styles.buttonBusy]}
+            focusable
+            style={[styles.button, submitFocused && styles.buttonFocused, busy && styles.buttonBusy]}
+            onFocus={() => setSubmitFocused(true)}
+            onBlur={() => setSubmitFocused(false)}
             disabled={busy}
             onPress={() => void submit()}>
             {busy ? (
@@ -177,7 +202,10 @@ function makeStyles(sdp: (n: number) => number) {
       alignItems: 'center',
       justifyContent: 'center',
     },
-    buttonPressed: { borderWidth: sdp(1), borderColor: COLORS.white },
+    // btn0_bg draws a white stroke; it is zero-width at rest, so the ring only shows the
+    // button that has the remote's focus. Without it there is nothing on screen to say
+    // where a press would land.
+    buttonFocused: { borderWidth: sdp(1), borderColor: COLORS.white },
     buttonBusy: { opacity: 0.7 },
     buttonText: { color: COLORS.white, fontSize: sdp(8) },
 

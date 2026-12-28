@@ -36,3 +36,12 @@ export const PRODUCTION: EnvironmentConfig = {
  * Android too and would be another entry if it is ever needed here.
  */
 export const CURRENT: EnvironmentConfig = SANDBOX;
+
+/**
+ * What the sign-out dialog shows underneath the buttons, as the Android one does during the
+ * testing phase. It must track manifest.toml's version and build-number by hand -- there is no
+ * BuildConfig here, and nothing reads the manifest back at runtime.
+ *
+ * Set to '' to hide the line, which is what a production build should do.
+ */
+export const BUILD_LABEL = 'Version 0.1.0   \u2022   Build 1';

@@ -76,6 +76,10 @@ export const App = () => {
     <SignageContainer
       sessionId={phase.code}
       onReady={hideSplash}
+      onSignedOut={() => {
+        void clearCode();
+        setPhase({ at: 'login' });
+      }}
       onRevoked={reason => {
         // The screen was deleted in the portal. Everything local is already cleared by the
         // host; all that is left is to forget the code and ask for a new one.
