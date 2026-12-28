@@ -19,6 +19,7 @@ import {
 import { isWellFormed, normalise } from '../activation.ts';
 import { CURRENT } from '../config.ts';
 import { INVALID_CODE_MESSAGE, signIn } from '../loginApi.ts';
+import { LowSpeedIndicator } from '../signage/net/LowSpeedIndicator.tsx';
 import { COLORS, sdpFor } from '../ui/scale.ts';
 
 export interface LoginScreenProps {
@@ -26,6 +27,12 @@ export interface LoginScreenProps {
   readonly onSignedIn: (code: string, noContent: boolean) => void;
   /** Whether the screen can currently reach the internet, for the offline guidance. */
   readonly online?: boolean;
+  /**
+   * Whether the link is at or below the low-speed threshold, for the corner icon. Undefined
+   * means nothing is measuring, which is the case until a speed monitor is running: the icon
+   * then never draws, rather than claiming a link is fine that nobody has looked at.
+   */
+  readonly lowSpeed?: boolean;
 }
 
 export function LoginScreen(props: LoginScreenProps): React.JSX.Element {
@@ -115,6 +122,9 @@ export function LoginScreen(props: LoginScreenProps): React.JSX.Element {
           )}
         </View>
       </View>
+
+      {/* The same corner icon the player draws, as layout-land/activity_login2.xml has it. */}
+      <LowSpeedIndicator low={props.lowSpeed === true} />
     </ImageBackground>
   );
 }

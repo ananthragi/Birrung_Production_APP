@@ -101,11 +101,18 @@ export function interpretLoginResponse(body: string, code: string): LoginResult 
   return { ok: false, message: message === '' ? INVALID_CODE_MESSAGE : message };
 }
 
-/** Injected so the logic above can be exercised without a network. */
+/**
+ * Injected so the logic above can be exercised without a network.
+ *
+ * `status` is optional because almost nothing here reads it -- this backend answers a failure
+ * with HTTP 200 and puts the verdict in the body, so the code is rarely the truth. The one
+ * caller that does need it is loginStatusApi.isGone, which requires a 2xx precisely so that a
+ * gateway error page cannot be mistaken for the server's own "screen not found".
+ */
 export type FetchLike = (
   url: string,
   init: { method: string; headers: Record<string, string>; body: string },
-) => Promise<{ text: () => Promise<string> }>;
+) => Promise<{ text: () => Promise<string>; status?: number }>;
 
 /**
  * Builds a form-urlencoded request body.

@@ -47,6 +47,13 @@ id = "/com.amazon.kepler.kepler_media_controls_1@IKeplerMediaControls_0"
 [[needs.module]]
 id = "/com.amazon.kepler.keplermediadescriptor_1@IKeplermediadescriptor_1"
 
+# The network manager, which is what replaces ConnectivityManager from the Android app. It is
+# what names the link (Ethernet or Wi-Fi) beside the speed readout and what reports a pulled
+# cable instantly, rather than at the next speed probe fifteen seconds later.
+# Id taken from @amazon-devices/keplerscript-netmgr-lib 2.0.20 kepler-compatibility.json.
+[[needs.module]]
+id = "/com.amazon.kepler.keplerscript_netmgr_lib_2@INetmgrTurbomodule_0"
+
 [components]
 [[components.interactive]]
 id = "au.com.birrung.tv.vega.main"

@@ -15,6 +15,8 @@ import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native';
 import { type PlayerState } from '../signage/player/playerState.ts';
 import { VideoSurface } from '../signage/player/VideoSurface.tsx';
 import { WebSurface } from '../signage/player/WebSurface.tsx';
+import { LowSpeedIndicator } from '../signage/net/LowSpeedIndicator.tsx';
+import type { Reading } from '../signage/net/networkSpeedMonitor.ts';
 
 export interface SignagePlayerScreenProps {
   readonly state: PlayerState;
@@ -25,6 +27,10 @@ export interface SignagePlayerScreenProps {
   readonly onError: (detail: string) => void;
   readonly onWebTime: (seconds: number) => void;
   readonly onUnsupported: () => void;
+  /** Whether the link is at or below the low-speed threshold, for the corner icon. */
+  readonly lowSpeed?: boolean;
+  /** The latest reading, for the field-diagnostic line. Left out on a customer build. */
+  readonly reading?: Reading;
 }
 
 /** Vega needs the explicit scheme for a local file; an https URL is passed through. */
@@ -107,6 +113,7 @@ export function SignagePlayerScreen(props: SignagePlayerScreenProps): React.JSX.
           <Text style={styles.overlayText}>Check this screen's internet connection</Text>
         </View>
       )}
+      <LowSpeedIndicator low={props.lowSpeed === true} reading={props.reading} />
     </View>
   );
 }
