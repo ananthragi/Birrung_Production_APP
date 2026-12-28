@@ -20,6 +20,14 @@
  * `focusedByDefault` on the Android Cancel button exists to prevent, and it is why this now
  * asks for focus explicitly and makes the card a focus root so the D-pad cannot wander onto
  * the content playing behind it.
+ *
+ * VEGA DIVERGENCE: that focus root has to be given back before the card is unmounted, which is
+ * why both buttons go through dismiss() rather than calling the callback directly. A view the
+ * native focus manager still holds as a root is not torn down with the rest of the tree: on the
+ * device the white card stayed on the screen after the dialog closed -- blank, because its own
+ * children had gone -- and then sat on top of whatever played next, including a full-screen
+ * video. It is visible in the mounting counters as well: opening the dialog costs 19 mutations
+ * and closing it refunded only 16, every cycle, and each cycle left one more card behind.
  */
 import * as React from 'react';
 import { useEffect, useRef, useState } from 'react';
@@ -41,6 +49,32 @@ export interface LogoutDialogProps {
 export function LogoutDialog(props: LogoutDialogProps): React.JSX.Element | null {
   const cardRef = useRef<View | null>(null);
   const cancelRef = useRef<View | null>(null);
+  // The tag the focus root was taken on. Kept separately from the ref because the ref is
+  // already empty by the time an unmount cleanup runs, and the root still has to be returned.
+  const rootTag = useRef<number | null>(null);
+
+  /**
+   * Hands the focus root back to the platform.
+   *
+   * Has to happen while the card is still mounted, so every path that closes the dialog goes
+   * through here first. Safe to call more than once: the tag is dropped as it goes.
+   */
+  function releaseFocusRoot(): void {
+    const tag = rootTag.current;
+    if (tag === null) return;
+    rootTag.current = null;
+    try {
+      FocusManager.setFocusRoot(tag, false);
+    } catch (e) {
+      console.log('[logout] could not release the focus root: ' + String(e));
+    }
+  }
+
+  /** Closes the dialog: the root goes back first, then the caller's handler runs. */
+  function dismiss(then: () => void): void {
+    releaseFocusRoot();
+    then();
+  }
 
   useEffect(() => {
     if (!props.visible) return;
@@ -48,7 +82,10 @@ export function LogoutDialog(props: LogoutDialogProps): React.JSX.Element | null
     const t = setTimeout(() => {
       try {
         const card = findNodeHandle(cardRef.current);
-        if (card !== null) FocusManager.setFocusRoot(card, true);
+        if (card !== null) {
+          FocusManager.setFocusRoot(card, true);
+          rootTag.current = card;
+        }
         const cancel = findNodeHandle(cancelRef.current);
         if (cancel !== null) FocusManager.focus(cancel);
       } catch (e) {
@@ -57,7 +94,14 @@ export function LogoutDialog(props: LogoutDialogProps): React.JSX.Element | null
         console.log('[logout] could not place focus: ' + String(e));
       }
     }, 0);
-    return () => clearTimeout(t);
+    // The backstop, for a close the buttons did not drive -- the parent hiding the dialog on
+    // its own, or the screen going away underneath it. By then the card may already be gone,
+    // so this cannot do the job dismiss() does; it keeps the platform from holding a tag that
+    // no longer names anything.
+    return () => {
+      clearTimeout(t);
+      releaseFocusRoot();
+    };
   }, [props.visible]);
 
   if (!props.visible) return null;
@@ -69,8 +113,12 @@ export function LogoutDialog(props: LogoutDialogProps): React.JSX.Element | null
 
         <View style={styles.row}>
           <DialogButton
-            label="Cancel" onPress={props.onCancel} style={styles.cancel} viewRef={cancelRef} />
-          <DialogButton label="Yes" onPress={props.onConfirm} />
+            label="Cancel"
+            onPress={() => dismiss(props.onCancel)}
+            style={styles.cancel}
+            viewRef={cancelRef}
+          />
+          <DialogButton label="Yes" onPress={() => dismiss(props.onConfirm)} />
         </View>
 
         {props.versionInfo !== undefined && props.versionInfo !== '' && (
