@@ -8,6 +8,9 @@
   "scripts": {
     "clean": "rm -rf node_modules buildinfo.json dist build",
     "start": "react-native start",
+    "env:sandbox": "node scripts/configure.mjs sandbox",
+    "env:staging": "node scripts/configure.mjs staging",
+    "env:production": "node scripts/configure.mjs production",
     "test": "jest --colors ",
     "test:snapshot": "jest --colors --updateSnapshot",
     "lint": "eslint src test --ext .ts,.tsx",
@@ -17,7 +20,10 @@
     "build:app": "npm-run-all build:release",
     "build": "npm-run-all build:release",
     "release": "npm-run-all lint test build:app",
-    "test:logic": "node --experimental-strip-types --test src/__tests__/*.test.ts"
+    "test:logic": "node --experimental-strip-types --test src/__tests__/*.test.ts",
+    "build:sandbox": "npm run env:sandbox && npm run build:release",
+    "build:staging": "npm run env:staging && npm run build:release",
+    "build:production": "npm run env:production && npm run build:release"
   },
   "dependencies": {
     "@amazon-devices/expo-file-system": "~2.0",

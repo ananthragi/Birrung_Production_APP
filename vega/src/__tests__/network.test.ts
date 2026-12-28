@@ -31,7 +31,12 @@ const OK_BODY = '{"success":"ok","status":1}';
 async function flush(): Promise<void> {
   for (let i = 0; i < 100; i++) await Promise.resolve();
 }
-const ENV = { name: 'sandbox' as const, baseUrl: 'https://example.test/', label: 'T' };
+const ENV = {
+  name: 'sandbox' as const,
+  baseUrl: 'https://example.test/',
+  label: 'T',
+  showNetStats: true,
+};
 
 /**
  * A fetch whose every reply costs a fixed latency plus the bytes asked for at a chosen rate,

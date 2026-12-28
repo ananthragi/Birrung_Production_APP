@@ -1,11 +1,30 @@
 schema-version = 1
 
 [package]
-title = "Birrung"
-version = "0.1.0"
-# Floor so local builds pass vpt validate; pass an increasing --build-number for every Appstore upload.
-build-number = 1
+# title, version and build-number are written by scripts/configure.mjs. Run it rather than
+# editing them here: it keeps src/buildEnv.ts in step, and that is what the sign-out dialog
+# reads its "Version ... Build ..." line from.
+#   npm run env:sandbox | env:staging | env:production
+#
+# The three environments share one package id, exactly as the Android flavours share one
+# applicationId: installing one replaces the other, so the title is the only thing on the
+# device that says which backend a screen is talking to.
+title = "Birrung Sandbox"
+# android/app/build.gradle versionName.
+version = "2.0.3"
+# android/app/build.gradle versionCode, same M YY MM DD B S scheme:
+#   M  = major (matches version's first digit)  -> 1
+#   YY = year                                   -> 26
+#   MM = month                                  -> 12
+#   DD = date                                   -> 28
+#   B  = build number for that date             -> 1
+#   S  = stage (5 = staging, 9 = production)    -> 5
+build-number = 126122815
 id = "au.com.birrung.tv.vega"
+# The launcher and Settings -> Applications tile. Android composes the same artwork from an
+# adaptive icon (white background, @mipmap/ic_launcher_foreground); this is that composition
+# flattened, at the 512x512 PNG the Vega manifest requires.
+icon = "@image/app_icon.png"
 
 [os.version]
 min = "2.0"

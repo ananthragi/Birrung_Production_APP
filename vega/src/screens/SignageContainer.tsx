@@ -35,8 +35,12 @@ import { type SessionStatusManager } from '../signage/status/sessionStatusManage
 import { sessionStatus } from '../signage/status/sessionStatus.ts';
 import { SignagePlayerScreen } from './SignagePlayerScreen.tsx';
 
-/** Set to true on a sandbox build to show the speed readout in the corner. */
-const SHOW_NET_STATS = false;
+/**
+ * Whether to draw the speed readout in the corner, from the environment rather than from a
+ * constant here: BuildConfig.SHOW_NET_STATS on Android, true on staging and sandbox, false in
+ * production. The low-speed icon itself is a product feature and is not gated on it.
+ */
+const SHOW_NET_STATS = CURRENT.showNetStats;
 
 export interface SignageContainerProps {
   readonly sessionId: string;

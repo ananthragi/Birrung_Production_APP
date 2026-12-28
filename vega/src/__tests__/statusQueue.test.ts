@@ -397,7 +397,12 @@ describe('the sign-in status transport', () => {
   function respond(body: string, status = 200) {
     return async () => ({ text: async () => body, status });
   }
-  const ENV = { name: 'sandbox' as const, baseUrl: 'https://example.test/', label: 'T' };
+  const ENV = {
+    name: 'sandbox' as const,
+    baseUrl: 'https://example.test/',
+    label: 'T',
+    showNetStats: true,
+  };
 
   test('a success body is accepted', async () => {
     const t = loginStatusApi(respond('{"success":"ok","status":1}'), ENV);
