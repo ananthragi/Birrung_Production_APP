@@ -6,7 +6,7 @@ import {
   usePreventHideSplashScreen,
 } from '@amazon-devices/react-native-kepler';
 import { LoginScreen } from './screens/LoginScreen.tsx';
-import { PlayerScreen } from './screens/PlayerScreen.tsx';
+import { SignageContainer } from './screens/SignageContainer.tsx';
 import { clearCode, loadCode, saveCode } from './platform/storage.ts';
 import { COLORS, sdp } from './ui/scale.ts';
 
@@ -17,6 +17,11 @@ type Phase =
 
 /**
  * Two screens and the path between them.
+ *
+ * The player is now the native signage screen rather than the WebView one that preceded it:
+ * the content is decoded by the platform player from files on disk, so the screen keeps
+ * playing with no internet. screens/PlayerScreen.tsx is left in the tree as the WebView
+ * fallback until the native path has run in a venue.
  *
  * No navigation library: with exactly two destinations and no back stack to keep (Back
  * means "sign out?", not "go back"), a router would be more moving parts than the problem
@@ -68,11 +73,13 @@ export const App = () => {
   }
 
   return (
-    <PlayerScreen
-      code={phase.code}
-      noContent={phase.noContent}
+    <SignageContainer
+      sessionId={phase.code}
       onReady={hideSplash}
-      onSignedOut={() => {
+      onRevoked={reason => {
+        // The screen was deleted in the portal. Everything local is already cleared by the
+        // host; all that is left is to forget the code and ask for a new one.
+        console.log('[app] activation revoked: ' + reason);
         void clearCode();
         setPhase({ at: 'login' });
       }}
