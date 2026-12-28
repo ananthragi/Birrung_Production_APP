@@ -31,6 +31,22 @@ id = "/com.amazon.kepler.async_storage__async_storage_2@IAsyncStorage__AsyncStor
 [[needs.module]]
 id = "/com.amazon.kepler.expo_file_system_2@IExpoFileSystem_0"
 
+# The video player, which is what replaces ExoPlayer from the Android app. A signage screen
+# plays video continuously for days, so this is the native decoder path rather than a <video>
+# tag inside a WebView.
+# Id taken from @amazon-devices/react-native-w3cmedia 2.3.4-rn-83 kepler-compatibility.json
+# (its 2.3.4 entry; the -rn-83 suffix marks the React Native 0.83 build of the same release).
+[[needs.module]]
+id = "/com.amazon.kepler.w3cmedia_2@IW3cmedia_3"
+
+# Pulled in by react-native-w3cmedia itself -- it imports both at module load. An undeclared
+# native module is silently DENIED rather than reported, and the app then fails to mount and is
+# killed as not responding, which is exactly how this build failed to start the first time.
+[[needs.module]]
+id = "/com.amazon.kepler.kepler_media_controls_1@IKeplerMediaControls_0"
+[[needs.module]]
+id = "/com.amazon.kepler.keplermediadescriptor_1@IKeplermediadescriptor_1"
+
 [components]
 [[components.interactive]]
 id = "au.com.birrung.tv.vega.main"
