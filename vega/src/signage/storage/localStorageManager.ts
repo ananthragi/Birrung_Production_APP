@@ -131,6 +131,24 @@ export class LocalStorageManager {
     return total;
   }
 
+  /**
+   * Every finished media file currently on disk, by local name.
+   *
+   * The player needs to know what is available without awaiting anything -- see the note in
+   * playlistController.ts -- so the host takes this snapshot after each sync and the controller
+   * reads it synchronously. Partial downloads are excluded: a .part file is not playable.
+   */
+  async presentFileNames(): Promise<Set<string>> {
+    const entries = await this.statAll();
+    const names = new Set<string>();
+    for (const [name, st] of entries) {
+      if (isBookkeeping(name) || name.endsWith(PART_SUFFIX)) continue;
+      if (st.isDirectory || st.size === 0) continue;
+      names.add(name);
+    }
+    return names;
+  }
+
   async usableSpaceBytes(): Promise<number> {
     return this.fs.freeDiskBytes();
   }

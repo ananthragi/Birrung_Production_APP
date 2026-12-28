@@ -12,45 +12,12 @@ import assert from 'node:assert/strict';
 import { localFileName as localName, makeMediaFile, type MediaFile } from '../signage/model/mediaFile.ts';
 import { makePlaylist } from '../signage/model/playlist.ts';
 import {
-  PlaylistController, THRESHOLD_MBPS, type ControllerEnv, type Timers, type TimerHandle,
+  PlaylistController, THRESHOLD_MBPS, type ControllerEnv,
 } from '../signage/player/playlistController.ts';
 import { type PlayerState, type Surface } from '../signage/player/playerState.ts';
+import { FakeTimers } from './fakeTimers.ts';
 
 // --------------------------------------------------------------- test doubles
-
-/** A clock the test advances by hand, standing in for Android's Handler. */
-class FakeTimers implements Timers {
-  private seq = 0;
-  private pending = new Map<number, { at: number; fn: () => void }>();
-  now = 0;
-
-  setTimeout(fn: () => void, ms: number): TimerHandle {
-    const id = ++this.seq;
-    this.pending.set(id, { at: this.now + ms, fn });
-    return { id };
-  }
-  clearTimeout(h: TimerHandle): void {
-    this.pending.delete(h.id as number);
-  }
-  /** Run everything due within `ms`, in time order, as a real looper would. */
-  advance(ms: number): void {
-    const target = this.now + ms;
-    for (;;) {
-      const due = [...this.pending.entries()]
-        .filter(([, t]) => t.at <= target)
-        .sort((a, b) => a[1].at - b[1].at);
-      if (due.length === 0) break;
-      const [id, t] = due[0]!;
-      this.pending.delete(id);
-      this.now = t.at;
-      t.fn();
-    }
-    this.now = target;
-  }
-  get pendingCount(): number {
-    return this.pending.size;
-  }
-}
 
 class Harness {
   readonly timers = new FakeTimers();
@@ -85,7 +52,7 @@ class Harness {
 
   get state(): PlayerState {
     const s = this.states.at(-1);
-    assert.ok(s !== undefined, 'no state was emitted');
+    if (s === undefined) throw new Error('no state was emitted');
     return s;
   }
   get surface(): Surface {
