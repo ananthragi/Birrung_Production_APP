@@ -93,14 +93,50 @@ public class Playlist {
         this.name = name == null ? "" : name;
         this.version = version == null ? "" : version;
         this.isDefault = isDefault;
-        this.startTime = startTime;
-        this.endTime = endTime;
+        this.startTime = hoursOr(startTime, DAY_START);
+        this.endTime = hoursOr(endTime, DAY_END);
         this.files = files;
         this.fromDate = fromDate == null ? "" : fromDate.trim();
         this.toDate = toDate == null ? "" : toDate.trim();
         this.futured = futured;
         this.playlistUrl = playlistUrl == null ? "" : playlistUrl.trim();
         this.weekDayMask = weekDayMask;
+    }
+
+    /** The start of the day, used when a session states no start time. */
+    private static final String DAY_START = "00:00";
+    /** The end of the day, used when a session states no end time. */
+    private static final String DAY_END = "24:00";
+
+    /**
+     * A stated time, or the whole-day boundary when the session does not state one.
+     *
+     * <p>The portal offers the time window and the "Plays on" weekday selection as two separate
+     * choices, so an operator can tick Monday, Wednesday and Friday and leave the hours alone.
+     * That session means "all day, on those days", and the backend expresses it by sending the
+     * times as empty strings.
+     *
+     * <p>An empty string is not the same as a missing key, and the difference was the whole bug:
+     * the schedule carries {@code "startTime":""} as a present, empty value, so {@code optString}'s
+     * default never applied, the blank reached {@link #toSeconds} unchanged, could not be read,
+     * and {@link #isActiveAt} answered "not on" for every second of every day. A session the
+     * operator had configured was simply never seen. Sessions that leave the keys out entirely
+     * always worked, which is why this only showed up once the portal started sending them empty.
+     *
+     * <p>Normalising here rather than at each parse site means every route into a session -- the
+     * login payload, the refresh payload, a schedule reloaded from disk after a restart, and the
+     * tests -- gets the same answer, and {@link #isFullDay}, {@link #isActiveAt} and
+     * {@link #crossesMidnight} all follow with no special case of their own.
+     *
+     * <p>Deliberately blanks only. A time that is present but unreadable is left exactly as it
+     * was, so it still fails the time test: "the operator set no hours" and "the hours are
+     * corrupt" are different claims, and only the first one means all day. Reading the second as
+     * all day would put a session on air that nobody scheduled.
+     */
+    private static String hoursOr(String time, String wholeDayBoundary) {
+        if (time == null) return wholeDayBoundary;
+        String t = time.trim();
+        return t.isEmpty() ? wholeDayBoundary : t;
     }
 
     /** A session pinned to particular calendar dates, rather than one that runs every day. */
